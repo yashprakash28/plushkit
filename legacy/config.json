@@ -1,0 +1,11 @@
+{
+ "_about": "Leave a stage empty to use the built-in fallback. {input} {output} {seed} {prompt} are filled in. Commands run without a shell.",
+ "llm":     {"url": "", "model": "", "key_env": "PLUSH_LLM_KEY"},
+ "vision":  {"url": "", "model": "", "key_env": "PLUSH_LLM_KEY"},
+ "image":   {"url": "", "model": "", "key_env": "PLUSH_LLM_KEY", "command": []},
+ "mesh":    {"command": []},
+ "clean":   {"blender": "", "max_triangles": 40000},
+ "rig":     {"attempts": [{"grid": 104, "tau": 0.008}, {"grid": 84, "tau": 0.010}, {"grid": 72, "tau": 0.014}]},
+ "mesh_retries": 3,
+ "clips": ["neutral", "happy", "sad", "sulky", "full"]
+}

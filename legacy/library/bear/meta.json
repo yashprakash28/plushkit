@@ -1,0 +1,19 @@
+{
+ "id": "bear",
+ "created": 1797925879.8302996,
+ "name": "Bear",
+ "status": "approved",
+ "source": "built-in preset",
+ "ai_generated_mesh": false,
+ "quality": {
+  "ok": true,
+  "score": 3.035576014408853,
+  "problems": [],
+  "metrics": {
+   "stretch_p999": 3.176,
+   "floor_mm": 6.033,
+   "slide_mm": 1.629,
+   "triangles": 119228.0
+  }
+ }
+}

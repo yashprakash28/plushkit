@@ -1,0 +1,12 @@
+{
+ "created": "2026-12-22 22:48",
+ "id": "round-yellow-chick-15f3",
+ "name": "Round Yellow Chick",
+ "notes": [
+  "the model was side-on: turned it by 90 degrees",
+  "no ears found that stick out: ear motion will be small"
+ ],
+ "prompt": "a round yellow chick with tiny wings",
+ "source": "tripo image-to-3D",
+ "triangles": 32266
+}

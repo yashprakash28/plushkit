@@ -1,0 +1,36 @@
+{
+ "_about": "One row per AI role. See docs/PROVIDERS.md. Keys never go in this file: they live in config/keys.json or in environment variables.",
+ "llm": {
+  "api": "openai",
+  "url": "https://generativelanguage.googleapis.com/v1beta/openai",
+  "model": "gemini-pro-latest",
+  "key_env": "GEMINI_API_KEY"
+ },
+ "vision": {
+  "api": "",
+  "url": "",
+  "model": "",
+  "key_env": ""
+ },
+ "image": {
+  "api": "gemini",
+  "url": "https://generativelanguage.googleapis.com/v1beta",
+  "model": "gemini-3.1-flash-image",
+  "key_env": "GEMINI_API_KEY"
+ },
+ "mesh": {
+  "api": "tripo",
+  "url": "https://api.tripo3d.ai/v2/openapi",
+  "model": "",
+  "key_env": "TRIPO_API_KEY"
+ },
+ "motion": {
+  "api": "",
+  "url": "",
+  "model": "",
+  "key_env": ""
+ },
+ "blender": {
+  "path": ""
+ }
+}

@@ -1,0 +1,14 @@
+runtime/
+legacy/runtime/
+build/
+dist/
+tools/blender/
+tools/downloads/
+config/keys.json
+*.tmp
+__pycache__/
+out/
+.vs/
+library/.blender/
+library/.incoming.glb
+build-final/

@@ -1,0 +1,19 @@
+{
+ "id": "bunny",
+ "created": 1797925884.4625902,
+ "name": "Bunny",
+ "status": "approved",
+ "source": "built-in preset",
+ "ai_generated_mesh": false,
+ "quality": {
+  "ok": true,
+  "score": 3.0004080741315433,
+  "problems": [],
+  "metrics": {
+   "stretch_p999": 3.178,
+   "floor_mm": 5.873,
+   "slide_mm": 1.629,
+   "triangles": 117268.0
+  }
+ }
+}

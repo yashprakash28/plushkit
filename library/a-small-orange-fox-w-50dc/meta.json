@@ -1,0 +1,12 @@
+{
+ "created": "2026-12-22 22:30",
+ "id": "a-small-orange-fox-w-50dc",
+ "name": "Orange Fox",
+ "notes": [
+  "the model was side-on: turned it by 90 degrees",
+  "turned it round to face the front"
+ ],
+ "prompt": "a small orange fox with a white tummy",
+ "source": "tripo text-to-3D",
+ "triangles": 32200
+}

@@ -1,0 +1,20 @@
+{
+ "id": "jumbo-d84536",
+ "created": 1797954386.240888,
+ "name": "Jumbo",
+ "status": "needs_review",
+ "quality": {
+  "ok": true,
+  "score": 3.056041274431533,
+  "problems": [],
+  "metrics": {
+   "stretch_p999": 3.307,
+   "floor_mm": 5.991,
+   "slide_mm": 1.629,
+   "triangles": 118028.0
+  }
+ },
+ "source": "built-in generator",
+ "ai_generated_mesh": false,
+ "ai_review": null
+}

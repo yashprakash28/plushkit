@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Plush Motion Studio</title>
+<link rel="icon" href="data:,">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/addons/"}}</script>
+<style>
+:root{--ink:#2b2622;--soft:#6d625a;--line:#ddd3c8;--card:#fffdfa;--bg:#efe6dc;--go:#a3472a}
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{font:15px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg);display:grid;grid-template-columns:minmax(0,1fr) 370px}
+#stage{position:relative;min-height:0;overflow:hidden}canvas{display:block}#hud{position:absolute;left:18px;bottom:16px;color:var(--soft);font-size:13px;max-width:60%}
+aside{background:var(--card);border-left:1px solid var(--line);padding:20px;overflow:auto;display:flex;flex-direction:column;gap:18px}
+h1{font-size:19px;margin:0}h2{font-size:14px;margin:0 0 8px}label{display:block;font-size:13px;color:var(--soft);margin:8px 0 4px}
+input,textarea,select{width:100%;font:inherit;color:inherit;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}textarea{resize:vertical;min-height:64px}
+button{font:inherit;padding:9px 13px;border-radius:8px;border:1px solid var(--line);background:#fff;color:inherit;cursor:pointer}button:hover{border-color:var(--soft)}button.go{background:var(--go);border-color:var(--go);color:#fff;font-weight:600}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:0 1 auto}
+pre{font:12px/1.45 Consolas,monospace;background:#f6f0e9;padding:10px;border-radius:8px;overflow:auto;max-height:210px;margin:8px 0 0;white-space:pre-wrap}
+#review{border:1px solid var(--go);border-radius:10px;padding:12px}[hidden]{display:none!important}#msg{min-height:20px;font-size:13px;color:var(--soft)}
+@media(max-width:820px){body{grid-template-columns:1fr;grid-template-rows:52vh auto}html,body{height:auto}aside{border-left:0;border-top:1px solid var(--line)}}
+</style></head><body>
+<main id="stage" aria-label="3D view"><div id="hud"></div></main>
+<aside><h1>Plush Motion Studio</h1>
+<section><label for="who">Character</label><select id="who"></select>
+<form id="ask"><label for="prompt">What happens?</label><textarea id="prompt" maxlength="500">It is sulking because nobody played with it</textarea><div class="row" style="margin-top:8px"><button class="go" id="send">Animate</button></div></form>
+<div class="row" id="quick" style="margin-top:10px"></div><div id="msg" role="status"></div></section>
+<section id="review" hidden><h2>Does this character look right?</h2><div id="qa" style="font-size:13px"></div><div class="row" style="margin-top:10px"><button class="go" id="yes">Approve</button><button id="no">Reject</button></div></section>
+<details><summary>Create a character</summary><form id="make"><label for="name">Name</label><input id="name" required maxlength="40"><label for="desc">Description</label><input id="desc" maxlength="200" placeholder="pink bunny"><label for="file">Image or GLB mesh (optional)</label><input id="file" type="file" accept=".png,.jpg,.jpeg,.webp,.glb"><label style="display:flex;gap:8px;align-items:center"><input id="blank" type="checkbox" checked style="width:auto">Mesh has a blank face: add the animated one</label><button class="go" id="build">Create</button></form><pre id="log" hidden></pre></details>
+<details><summary>Motion script</summary><pre id="script">Animate something to see its script.</pre></details></aside>
+<script type="module">
+import * as T from 'three';import {OrbitControls} from 'three/addons/controls/OrbitControls.js';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+const $=i=>document.getElementById(i),stage=$('stage');
+const R=new T.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;R.toneMapping=T.NeutralToneMapping;stage.prepend(R.domElement);
+const S=new T.Scene();S.background=new T.Color('#efe6dc');S.fog=new T.Fog('#efe6dc',1.8,4);S.environment=new T.PMREMGenerator(R).fromScene(new RoomEnvironment(),.04).texture;S.environmentIntensity=.55;
+const cam=new T.PerspectiveCamera(30,1,.05,20);cam.position.set(.28,.42,1.15);const orbit=new OrbitControls(cam,R.domElement);orbit.target.set(0,.18,0);orbit.enableDamping=true;orbit.minDistance=.5;orbit.maxDistance=2.5;orbit.maxPolarAngle=1.55;
+const key=new T.DirectionalLight('#fff3e2',2.4);key.position.set(-.6,1.3,1);key.castShadow=true;key.shadow.mapSize.set(2048,2048);Object.assign(key.shadow.camera,{left:-.5,right:.5,top:.6,bottom:-.4,near:.2,far:3.5});key.shadow.radius=6;key.shadow.bias=-.0006;key.shadow.normalBias=.006;S.add(key);
+const floor=new T.Mesh(new T.CircleGeometry(6,48),new T.MeshStandardMaterial({color:'#e6d9cb',roughness:1}));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;S.add(floor);
+let model,mix,act,clips={},id,reviewing,idleNext;let last=performance.now();
+const size=()=>{const w=stage.clientWidth,h=stage.clientHeight;R.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()};new ResizeObserver(size).observe(stage);size();
+R.setAnimationLoop(()=>{const n=performance.now(),d=Math.min((n-last)/1e3,.1);last=n;mix?.update(d);orbit.update();R.render(S,cam)});
+async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j}
+function fade(c,once){const n=mix.clipAction(c);n.reset();n.setLoop(once?T.LoopOnce:T.LoopRepeat,Infinity);n.clampWhenFinished=true;n.play();if(act&&act!==n)n.crossFadeFrom(act,.35,false);act=n}
+async function show(i){const g=await new GLTFLoader().loadAsync(`/v1/characters/${i}/model.glb?t=${Date.now()}`);if(model){S.remove(model);model.traverse(o=>{o.geometry?.dispose();o.material?.dispose?.()})}
+ model=g.scene;model.traverse(o=>{if(o.isMesh){o.castShadow=o.material.name!=='fuzz';o.receiveShadow=true;o.frustumCulled=false}});S.add(model);mix=new T.AnimationMixer(model);act=null;clips={};g.animations.forEach(a=>clips[a.name]=a);mix.addEventListener('finished',e=>{if(e.action===act&&idleNext&&clips[idleNext])fade(clips[idleNext])});id=i;fade(clips.neutral||g.animations[0])}
+function toClip(m){const t=Float32Array.from({length:m.frames},(_,i)=>i/m.fps),tr=[];for(const[j,c]of Object.entries(m.joints))for(const[k,p,K]of[['t','position',T.VectorKeyframeTrack],['r','quaternion',T.QuaternionKeyframeTrack],['s','scale',T.VectorKeyframeTrack]])if(c[k])tr.push(new K(`${j}.${p}`,c[k].length>1?t:[0],c[k].flat()));return new T.AnimationClip('prompt',t.at(-1),tr)}
+async function play(prompt){$('send').disabled=true;$('msg').textContent='Thinking…';try{const r=await api('/v1/motions',{character:id,prompt});idleNext=clips[r.script.emotion]?r.script.emotion:'neutral';fade(toClip(r.motion),true);$('script').textContent=JSON.stringify(r.script,null,1);$('msg').textContent=`${r.script.emotion}, ${r.info.seconds} s. Script ${r.info.script_ms} ms (${r.info.source}), motion ${r.info.motion_ms} ms.`}catch(e){$('msg').textContent=e.message}finally{$('send').disabled=false}}
+window.plush={play,show,cam,orbit,stop:()=>R.setAnimationLoop(null),step:d=>{mix.update(d);orbit.update();R.render(S,cam);return R.domElement.toDataURL('image/jpeg',.92)}};  // used to film the studio frame by frame
+async function list(sel){const L=await api('/v1/characters');$('who').replaceChildren(...L.map(c=>new Option(c.name,c.id)));if(sel)$('who').value=sel}
+$('ask').onsubmit=e=>{e.preventDefault();play($('prompt').value)};$('prompt').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('ask').requestSubmit()}};
+for(const[t,p]of[['Happy','so happy'],['Sad','it is sad and crying'],['Sulky','sulking'],['Full','full tummy after a big meal'],['Scared','scared of thunder'],['Sleepy','very sleepy'],['Spin','excited and spins around']]){const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>{$('prompt').value=p;play(p)};$('quick').append(b)}
+$('who').onchange=()=>{$('review').hidden=true;show($('who').value).catch(e=>$('msg').textContent=e.message)};
+const b64=f=>new Promise((y,n)=>{const r=new FileReader;r.onload=()=>y(r.result);r.onerror=n;r.readAsDataURL(f)});
+$('make').onsubmit=async e=>{e.preventDefault();$('build').disabled=true;const L=$('log');L.hidden=false;L.textContent='Starting…';try{const f=$('file').files[0],b={name:$('name').value,prompt:$('desc').value||$('name').value,face:$('blank').checked,seed:Date.now()%99999};if(f)b[f.name.toLowerCase().endsWith('.glb')?'mesh_base64':'image_base64']=await b64(f);let j=await api('/v1/jobs',b);while(j.status==='running'){await new Promise(r=>setTimeout(r,700));j=await api('/v1/jobs/'+j.id);L.textContent=j.stage+'\n'+j.log.join('\n')}
+ if(j.status==='failed')throw Error(j.error);await show(j.id);reviewing=j.id;const q=j.result.quality;$('qa').textContent=(q.ok?'Automatic checks passed.':'Automatic checks found: '+q.problems.join('; ')+'.')+(j.result.ai_generated_mesh?'':' Shape comes from: '+j.result.source+'.')+' Try a few emotions, then decide.';$('review').hidden=false;$('review').scrollIntoView({block:'nearest'})}catch(x){L.textContent+='\n'+x.message}finally{$('build').disabled=false}};
+const rev=ok=>async()=>{try{await api(`/v1/characters/${reviewing}/review`,{approve:ok});$('review').hidden=true;await list(ok?reviewing:null);if(!ok)await show($('who').value);$('msg').textContent=ok?'Approved. It is now in the character list.':'Rejected.'}catch(e){$('msg').textContent=e.message}};$('yes').onclick=rev(true);$('no').onclick=rev(false);
+try{await list();const h=await api('/v1/health');$('hud').textContent=(h.llm?'LLM connected':'No LLM set: using keyword matching')+' · '+(h.mesh_model?'3D model connected':'No 3D model set: using built-in shapes');await show($('who').value);document.body.dataset.ready=1}catch(e){$('msg').textContent=e.message}
+</script></body></html>

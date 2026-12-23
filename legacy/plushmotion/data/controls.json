@@ -1,0 +1,286 @@
+{
+ "_springs": {
+  "body": [
+   2.2,
+   0.62,
+   0.4
+  ],
+  "slow": [
+   1.1,
+   1.0,
+   0
+  ],
+  "head": [
+   2.4,
+   0.6,
+   0.3
+  ],
+  "face": [
+   5,
+   0.9,
+   0
+  ],
+  "ear": [
+   2.0,
+   0.32,
+   0
+  ],
+  "tail": [
+   2.4,
+   0.4,
+   0
+  ],
+  "limb": [
+   2.6,
+   0.75,
+   0.2
+  ]
+ },
+ "controls": {
+  "sit": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "body",
+   "help": "0 standing on four legs, 1 sitting upright like a teddy"
+  },
+  "lie": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "body",
+   "help": "1 = flopped on tummy"
+  },
+  "body_y": {
+   "default": 0,
+   "min": -0.05,
+   "max": 0.03,
+   "spring": "body",
+   "help": "metres, negative = crouch"
+  },
+  "lean": {
+   "default": 0,
+   "min": -30,
+   "max": 45,
+   "spring": "body",
+   "help": "degrees, positive = lean forward"
+  },
+  "slump": {
+   "default": 0,
+   "min": -20,
+   "max": 30,
+   "spring": "body",
+   "help": "degrees, positive = hunched upper back"
+  },
+  "body_roll": {
+   "default": 0,
+   "min": -15,
+   "max": 15,
+   "spring": "body",
+   "help": "degrees"
+  },
+  "turn": {
+   "default": 0,
+   "min": -90,
+   "max": 90,
+   "spring": "slow",
+   "help": "degrees, whole body yaw, 0 = facing the user"
+  },
+  "squash": {
+   "default": 0,
+   "min": -0.3,
+   "max": 0.3,
+   "spring": "body",
+   "help": "negative = squashed flat, positive = stretched"
+  },
+  "belly": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "slow",
+   "help": "tummy fullness"
+  },
+  "head_pitch": {
+   "default": 0,
+   "min": -35,
+   "max": 40,
+   "spring": "head",
+   "help": "degrees, positive = looking down"
+  },
+  "head_yaw": {
+   "default": 0,
+   "min": -60,
+   "max": 60,
+   "spring": "head",
+   "help": "degrees, positive = to its left"
+  },
+  "head_roll": {
+   "default": 0,
+   "min": -30,
+   "max": 30,
+   "spring": "head",
+   "help": "degrees, head tilt"
+  },
+  "gaze_x": {
+   "default": 0,
+   "min": -1,
+   "max": 1,
+   "spring": "face",
+   "help": "eyes sideways, positive = its left"
+  },
+  "gaze_y": {
+   "default": 0,
+   "min": -1,
+   "max": 1,
+   "spring": "face",
+   "help": "eyes up (positive) or down"
+  },
+  "eye_open": {
+   "default": 1,
+   "min": 0.08,
+   "max": 1.2,
+   "spring": "face",
+   "help": "0.08 shut, 1 open, 1.2 wide"
+  },
+  "brow_angle": {
+   "default": 0,
+   "min": -1,
+   "max": 1,
+   "spring": "face",
+   "help": "-1 worried/sad, +1 grumpy"
+  },
+  "brow_raise": {
+   "default": 0,
+   "min": -1,
+   "max": 1,
+   "spring": "face",
+   "help": ""
+  },
+  "mouth": {
+   "default": 0.35,
+   "min": -1,
+   "max": 1,
+   "spring": "face",
+   "help": "-1 frown, +1 smile"
+  },
+  "mouth_open": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "face",
+   "help": "yawn, gasp, laugh"
+  },
+  "cheek_puff": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "face",
+   "help": "pouty puffed cheeks"
+  },
+  "ear_lift": {
+   "default": 0,
+   "min": -1,
+   "max": 1,
+   "spring": "ear",
+   "help": "-1 drooping, +1 perked"
+  },
+  "tail_lift": {
+   "default": 0,
+   "min": -1,
+   "max": 1,
+   "spring": "tail",
+   "help": "-1 tucked, +1 high"
+  },
+  "tail_wag": {
+   "default": 0.1,
+   "min": 0,
+   "max": 1,
+   "spring": "slow",
+   "help": "wag amount"
+  },
+  "arm_belly": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "limb",
+   "help": "paws on tummy (sit only)"
+  },
+  "arm_cross": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "limb",
+   "help": "folded arms (sit only)"
+  },
+  "arm_eyes": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "limb",
+   "help": "paws covering eyes (sit only)"
+  },
+  "arm_up_L": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "limb",
+   "help": "raise left arm (sit only)"
+  },
+  "arm_up_R": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "limb",
+   "help": "raise right arm (sit only)"
+  },
+  "belly_rub": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "slow",
+   "help": "rubbing motion, use with arm_belly"
+  },
+  "paw_lift_L": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "limb",
+   "help": "front left paw (standing)"
+  },
+  "paw_lift_R": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "limb",
+   "help": "front right paw (standing)"
+  },
+  "foot_tap": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "face",
+   "help": "tap a hind foot (sit only)"
+  },
+  "tremble": {
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "spring": "slow",
+   "help": "shaking"
+  },
+  "breath_depth": {
+   "default": 0.35,
+   "min": 0,
+   "max": 1,
+   "spring": "slow",
+   "help": ""
+  },
+  "breath_rate": {
+   "default": 0.35,
+   "min": 0.1,
+   "max": 1.5,
+   "spring": "slow",
+   "help": "breaths per second"
+  }
+ }
+}

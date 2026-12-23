@@ -1,0 +1,19 @@
+{
+ "id": "puppy",
+ "created": 1797925889.2056544,
+ "name": "Puppy",
+ "status": "approved",
+ "source": "built-in preset",
+ "ai_generated_mesh": false,
+ "quality": {
+  "ok": true,
+  "score": 3.0121227618074746,
+  "problems": [],
+  "metrics": {
+   "stretch_p999": 3.215,
+   "floor_mm": 5.898,
+   "slide_mm": 1.629,
+   "triangles": 117060.0
+  }
+ }
+}

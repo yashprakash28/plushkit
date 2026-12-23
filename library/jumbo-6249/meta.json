@@ -1,0 +1,13 @@
+{
+ "created": "2026-12-22 22:55",
+ "id": "jumbo-6249",
+ "name": "jumbo",
+ "notes": [
+  "the model was side-on: turned it by 90 degrees",
+  "turned it round to face the front",
+  "no clear neck: placed it at a typical height"
+ ],
+ "prompt": "energetich white and blue elephant",
+ "source": "tripo image-to-3D",
+ "triangles": 32268
+}
