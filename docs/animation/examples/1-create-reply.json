@@ -1,0 +1,65 @@
+{
+ "title": "Snoring",
+ "summary": "Nods off standing up, then three slow snores. One ear twitches in its sleep.",
+ "idle": "sleepy",
+ "duration": 8,
+ "loop": true,
+ "loop_start": 0.8,
+ "parts": [
+  {
+   "id": "posture",
+   "label": "Head droop"
+  },
+  {
+   "id": "snore",
+   "label": "Snore breathing"
+  },
+  {
+   "id": "ear_twitch",
+   "label": "Ear twitch"
+  },
+  {
+   "id": "drift",
+   "label": "Sleepy sway"
+  }
+ ],
+ "beats": [
+  {
+   "t": 0,
+   "label": "Nod off"
+  },
+  {
+   "t": 0.8,
+   "label": "Snore 1"
+  },
+  {
+   "t": 3.2,
+   "label": "Snore 2"
+  },
+  {
+   "t": 5.6,
+   "label": "Snore 3"
+  }
+ ],
+ "commands": [
+  {"op": "pose", "part": "posture", "t": 0.8, "interp": "SINE", "bones": {"spine": [14, 0, 0], "chest": [8, 0, 0], "neck": [6, 0, 0], "head": [20, 0, 10], "arm_L": [-8, 0, -30], "arm_R": [-8, 0, 30], "ear_L": [8, 0, -22], "ear_R": [8, 0, 22]}},
+  {"op": "hips", "part": "posture", "t": 0.8, "offset": [0, -0.05, 0], "interp": "SINE"},
+  {"op": "face", "part": "posture", "t": 0.7, "eye_open": 0, "mouth_open": 0.1, "breath": 1.2, "breath_rate": 0.5},
+  {"op": "pose", "part": "snore", "t": 2.1, "interp": "SINE", "bones": {"spine": [4, 0, 0], "chest": [-2, 0, 0], "head": [-4, 0, 10]}},
+  {"op": "face", "part": "snore", "t": 2.1, "eye_open": 0, "mouth_open": 0.85, "brow_raise": 0.4, "breath": 2.3, "breath_rate": 0.5},
+  {"op": "pose", "part": "snore", "t": 3.2, "interp": "SINE", "bones": {"spine": [14, 0, 0], "chest": [8, 0, 0], "head": [20, 0, 10]}},
+  {"op": "face", "part": "snore", "t": 3.2, "eye_open": 0, "mouth_open": 0.1, "breath": 2.3, "breath_rate": 0.5},
+  {"op": "pose", "part": "snore", "t": 4.5, "interp": "SINE", "bones": {"spine": [4, 0, 0], "chest": [-2, 0, 0], "head": [-4, 0, 10]}},
+  {"op": "face", "part": "snore", "t": 4.5, "eye_open": 0, "mouth_open": 0.85, "brow_raise": 0.4, "breath": 2.3, "breath_rate": 0.5},
+  {"op": "pose", "part": "snore", "t": 5.6, "interp": "SINE", "bones": {"spine": [14, 0, 0], "chest": [8, 0, 0], "head": [20, 0, 10]}},
+  {"op": "face", "part": "snore", "t": 5.6, "eye_open": 0, "mouth_open": 0.1, "breath": 2.3, "breath_rate": 0.5},
+  {"op": "pose", "part": "snore", "t": 6.9, "interp": "SINE", "bones": {"spine": [4, 0, 0], "chest": [-2, 0, 0], "head": [-4, 0, 10]}},
+  {"op": "face", "part": "snore", "t": 6.9, "eye_open": 0, "mouth_open": 0.85, "brow_raise": 0.4, "breath": 2.3, "breath_rate": 0.5},
+  {"op": "pose", "part": "snore", "t": 8.0, "interp": "SINE", "bones": {"spine": [14, 0, 0], "chest": [8, 0, 0], "head": [20, 0, 10]}},
+  {"op": "face", "part": "snore", "t": 8.0, "eye_open": 0, "mouth_open": 0.1, "breath": 2.3, "breath_rate": 0.5},
+  {"op": "pose", "part": "ear_twitch", "t": 4.2, "interp": "SINE", "bones": {"ear_L": [8, 0, -22]}},
+  {"op": "pose", "part": "ear_twitch", "t": 4.4, "interp": "BACK", "bones": {"ear_L": [8, 0, 10]}},
+  {"op": "pose", "part": "ear_twitch", "t": 4.8, "interp": "SINE", "bones": {"ear_L": [8, 0, -22]}},
+  {"op": "noise", "part": "drift", "bone": "head", "strength": 1.2, "speed": 0.5}
+ ]
+}

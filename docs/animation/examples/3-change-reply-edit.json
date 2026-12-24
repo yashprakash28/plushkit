@@ -1,0 +1,8 @@
+{
+ "summary": "Bigger ear twitch, and the tail flicks once",
+ "strength": {},
+ "edit": [{"id": "c10", "set": {"bones": {"ear_L": [8, 0, 16]}}}],
+ "add": [{"op": "pose", "part": "tail_flick", "t": 4.0, "interp": "SINE", "bones": {"tail": [0, 0, 0]}}, {"op": "pose", "part": "tail_flick", "t": 4.3, "interp": "BACK", "bones": {"tail": [10, 25, 0]}}, {"op": "pose", "part": "tail_flick", "t": 4.9, "interp": "SINE", "bones": {"tail": [0, 0, 0]}}],
+ "remove": [],
+ "parts": [{"id": "tail_flick", "label": "Tail flick"}]
+}
