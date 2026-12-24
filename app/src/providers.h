@@ -1,14 +1,14 @@
-// AI providers. Every AI service the app uses sits behind one of five roles, and each role
+// AI providers. Every AI service the app uses sits behind one of four roles, and each role
 // is just a row in config/providers.json: which wire format ("api"), where ("url"), which
 // model, and which key. Swapping Claude for an office gateway is an edit to that file (or
 // to the Settings screen), not a rebuild.
 //
 //   role     what it does                       wire formats built in
-//   llm      writes motion scripts, plans       anthropic | openai (any OpenAI-compatible server)
-//   vision   looks at rendered frames / video   anthropic | openai
+//   llm      plans and changes motions          anthropic | openai (any OpenAI-compatible server)
+//                                               | cli (a command-line tool such as Gemini CLI: no key)
+//   vision   looks at a reference video         anthropic | openai
 //   image    concept picture from text          openai | gemini
 //   mesh     picture or text -> 3D model        tripo
-//   motion   text -> skeleton motion (BVH)      bvh-http
 #pragma once
 #include <atomic>
 #include <functional>
@@ -21,13 +21,13 @@ namespace px {
 using json = nlohmann::json;
 
 struct Endpoint {
-    std::string api, url, model, keyEnv;
+    std::string api, url, model, keyEnv;  // for api "cli", url holds the command to run
     json extra = json::object();  // anything else from the config row, passed through
     bool configured() const { return !api.empty() && !url.empty(); }
 };
 
 struct Config {
-    Endpoint llm, vision, image, mesh, motion;
+    Endpoint llm, vision, image, mesh;
     std::string blenderPath;
     std::string root;  // folder that holds config/, library/, assets/
     void load(const std::string& rootDir);
@@ -65,8 +65,6 @@ Reply generateImage(const Config& cfg, const std::string& prompt, const std::ato
 // Text and/or picture -> GLB bytes in reply.text.
 Reply generateMesh(const Config& cfg, const std::string& prompt, const Picture* picture, const Progress& progress,
                    const std::atomic<bool>* cancel = nullptr);
-// Text -> BVH text in reply.text.
-Reply generateMotionBvh(const Config& cfg, const std::string& prompt, float seconds, const std::atomic<bool>* cancel = nullptr);
 // A quick, cheap call that proves the role is reachable and the key is accepted.
 std::string testRole(const Config& cfg, const std::string& role);
 

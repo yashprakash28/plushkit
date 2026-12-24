@@ -17,10 +17,11 @@ struct Clip {
     std::string name, engine, prompt;  // engine: director | blender | motion-model | built-in
     float fps = 30;
     bool loop = false;
+    float loopStart = 0;               // a looping clip plays from 0 once, then repeats loopStart..end
     std::string idle = "neutral";      // which idle to settle into afterwards
     std::vector<Pose> frames;
     std::vector<float> breath, breathRate;  // per frame, optional
-    json script;                       // what produced it, kept for display and export
+    json script;                       // what produced it: a motion script, or the plan of a Blender motion
     float duration() const { return frames.empty() ? 0 : (float)(frames.size() - 1) / fps; }
     Pose sample(float t) const;
     float sampleBreath(float t, float* rate) const;
@@ -78,5 +79,13 @@ private:
     struct Spring { Vec3 pos, vel; bool init = false; Vec3 lastBase, lastVel; };
     Spring ear_[2], tail_;
 };
+
+// The clip as it looks on screen: breathing, blinking and the wobble of ears and tail are
+// worked into the frames, and a looping clip is closed so it repeats without a jump.
+// Used for export, where no player runs.
+Clip bakeAlive(const Rig& rig, const Clip& clip, unsigned seed = 7);
+// The clips to put in a file for one motion: bakeAlive(), and a motion that repeats from
+// part-way in becomes two, "<name>_intro" and "<name>_loop".
+std::vector<Clip> exportClips(const Rig& rig, const Clip& clip);
 
 }  // namespace px

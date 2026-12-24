@@ -3,6 +3,22 @@ project(PlushStudio LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# The animation logic that needs no Windows, Blender or language model has its own tests.
+#   cmake -S . -B build-tests -DPLUSH_TESTS_ONLY=ON && cmake --build build-tests && ctest --test-dir build-tests
+# builds only those, on any system. PLUSH_TESTS=ON adds them to the normal Windows build.
+option(PLUSH_TESTS "Also build the animation unit tests" OFF)
+option(PLUSH_TESTS_ONLY "Build only the animation unit tests (works on any system)" OFF)
+if(PLUSH_TESTS OR PLUSH_TESTS_ONLY)
+  enable_testing()
+  add_executable(session_tests tests/animation/session_tests.cpp
+    app/src/motion_session.cpp app/src/rig.cpp app/src/director.cpp app/src/player.cpp)
+  target_include_directories(session_tests PRIVATE app/src third_party/single)
+  add_test(NAME session_tests COMMAND session_tests)
+endif()
+if(PLUSH_TESTS_ONLY)
+  return()
+endif()
 # Static C runtime: the exe runs on a PC with nothing installed.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 if(MSVC)
@@ -31,4 +47,7 @@ target_link_libraries(PlushStudio PRIVATE imgui glfw opengl32 winhttp shlwapi mf
 if(MSVC)
   # A windowed program (no console), but keep main() as the entry point.
   target_link_options(PlushStudio PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+elseif(MINGW)
+  # The same when cross-compiling with MinGW, and nothing to install next to the exe.
+  target_link_options(PlushStudio PRIVATE -mwindows -static)
 endif()

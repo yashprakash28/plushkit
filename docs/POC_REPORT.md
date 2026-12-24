@@ -1,5 +1,7 @@
 # AI-generated motion for a 3D avatar: PoC report
 
+> **Note, 24 Dec 2026:** this report describes the app as it was on 22 Dec, with four motion engines. The animation branch keeps only "AI drives Blender" and adds changing a motion in plain words. See [ANIMATION.md](ANIMATION.md).
+
 **Date:** 22 December 2026
 **Subject:** Technical investigation: what quality is achievable when generative AI makes 3D character motion
 **Deliverable:** Plush Studio, a native Windows application (C++), with source

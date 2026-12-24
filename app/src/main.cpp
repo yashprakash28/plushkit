@@ -92,10 +92,6 @@ static int shotMode(std::map<std::string, std::string>& a) {
         }
         haveClip = true;
         std::printf("clip: %.1f s\n", clip.duration());
-    } else if (a.count("--bvh")) {
-        if (!retargetBvh(px::readFile(a["--bvh"]), ch.rig, clip, &err)) { std::fprintf(stderr, "bvh: %s\n", err.c_str()); return 3; }
-        haveClip = true;
-        std::printf("bvh clip: %.1f s\n", clip.duration());
     }
     auto poseAt = [&](float t) {
         if (a.count("--rest")) return ch.rig.restPose();

@@ -1,4 +1,4 @@
-// The four panels on the right: Animate, Create, Compare, Settings.
+// Create and Settings panels, and the small pieces every panel uses. The Animate panel is in ui_animate.cpp.
 #include <GLFW/glfw3.h>
 #include <filesystem>
 #include "imgui.h"
@@ -54,194 +54,6 @@ void taskProgress(const std::unique_ptr<Task>& t, bool showLog) {
         note(s);
     }
     if (showLog) for (auto& l : log) note("- " + l);
-}
-
-const char* kEngineNames[] = {"Auto", "Direct generation: the AI writes the motion", "AI drives Blender", "Motion model (text-to-motion service)", "Built-in motions (no AI)"};
-const char* kEngineKeys[] = {"auto", "director", "blender", "model", "offline"};
-const char* kEngineShort[] = {"Auto", "AI generates directly", "AI drives a 3D tool (Blender)", "Motion model", "Built-in motion"};
-
-std::string resolveEngine(const App& app, const std::string& engine) {
-    if (engine != "auto") return engine;
-    return app.config.llm.configured() && !app.config.key(app.config.llm).empty() ? "director" : (app.config.llm.configured() && app.config.llm.keyEnv.empty() ? "director" : "offline");
-}
-
-std::string engineLabel(const std::string& key) {
-    for (int i = 0; i < 5; ++i)
-        if (key == kEngineKeys[i]) return kEngineShort[i];
-    if (key == "built-in") return "Built-in motion";
-    if (key == "motion-model") return "Motion model";
-    return key;
-}
-
-MotionResult runEngine(App& app, const Config& cfg, const Rig& rig, const std::string& engine, MotionRequest req, const std::string& videoPath,
-                       const SheetRenderer& sheet, const Step& step, const std::atomic<bool>* cancel) {
-    if (!videoPath.empty() && (engine == "director" || engine == "blender")) {
-        if (step) step(.02f, "reading the reference video");
-        std::string err;
-        if (!extractVideoFrames(videoPath, 8, req.videoFrames, &req.videoSeconds, &err)) {
-            MotionResult r;
-            r.engine = engine;
-            r.error = "could not read the video: " + err;
-            return r;
-        }
-    }
-    if (engine == "director") return motionDirector(cfg, app.bank, rig, req, sheet, step, cancel);
-    if (engine == "blender") return motionBlender(cfg, app.bank, rig, req, sheet, step, cancel);
-    if (engine == "model") return motionModel(cfg, rig, req, step, cancel);
-    return motionOffline(app.bank, rig, req.prompt);
-}
-
-std::shared_ptr<ClipEntry> toEntry(MotionResult& r, const std::string& prompt) {
-    auto e = std::make_shared<ClipEntry>();
-    e->clip = std::move(r.clip);
-    e->engine = e->clip.engine.empty() ? r.engine : e->clip.engine;
-    e->prompt = prompt;
-    e->seconds = r.seconds;
-    e->log = r.log;
-    return e;
-}
-
-// ============================================================================================
-void drawAnimatePanel(App& app) {
-    static std::string prompt = "bored and slightly sulky";
-    static int engine = 0;
-    static bool review = false;
-    static std::string videoPath;
-    std::string& lastError = app.motionError;
-    if (!app.character) { note("Pick a character in the library on the left, or create one in the Create tab."); return; }
-
-    heading("WHAT SHOULD IT DO?");
-    ImGui::InputTextMultiline("##prompt", &prompt, ImVec2(-1, ImGui::GetTextLineHeight() * 4.2f));
-    const char* examples[] = {"bored and slightly sulky", "a welcoming motion, as if full after a big meal", "a slow, sleepy welcoming motion",
-                              "so happy to see you", "scared of thunder", "does a little dance"};
-    float lineW = 0, avail = ImGui::GetContentRegionAvail().x;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 4));
-    for (int i = 0; i < 6; ++i) {
-        std::string label = std::string(examples[i]).substr(0, 26) + (std::string(examples[i]).size() > 26 ? "..." : "");
-        float w = ImGui::CalcTextSize(label.c_str()).x + 16 + ImGui::GetStyle().ItemSpacing.x;
-        if (i && lineW + w < avail) ImGui::SameLine(); else lineW = 0;
-        lineW += w;
-        if (ImGui::Button(label.c_str())) prompt = examples[i];
-    }
-    ImGui::PopStyleVar();
-
-    heading("HOW");
-    ImGui::SetNextItemWidth(-1);
-    ImGui::Combo("##engine", &engine, kEngineNames, 5);
-    std::string resolved = resolveEngine(app, kEngineKeys[engine]);
-    if (engine == 0) note(resolved == "director" ? "Auto: a language model is connected, so it will write the motion."
-                                                 : "Auto: no language model is connected, so this uses the built-in motions matched by keyword. Connect one in Settings for free-form prompts.");
-    if (resolved == "blender") note(findBlender(app.config).empty() ? "Blender was not found. Put a portable Blender in tools/blender." : "The language model sends commands to Blender, which keyframes, solves IK and bakes. Takes longer.");
-    if (resolved == "model" && !app.config.motion.configured()) note("No motion model is connected. Add one in Settings.");
-    if (resolved == "director") {
-        ImGui::Checkbox("Let a vision model check the result and fix it (slower)", &review);
-    }
-    if (resolved == "director" || resolved == "blender") {
-        if (ImGui::Button(videoPath.empty() ? "Add a reference video..." : "Change video...")) {
-            std::string f = openFileDialog(app.window, L"Video\0*.mp4;*.mov;*.m4v;*.wmv;*.avi\0All files\0*.*\0");
-            if (!f.empty()) videoPath = f;
-        }
-        if (!videoPath.empty()) {
-            ImGui::SameLine();
-            if (ImGui::Button("Remove")) videoPath.clear();
-            note("Video: " + fs::path(widen(videoPath)).filename().u8string() + ". 8 frames are sent to the vision model.");
-        }
-    }
-
-    bool busy = running(app.motionTask);
-    bool autoGo = false;
-    if (!app.autoAnimate.empty() && !busy) {
-        prompt = app.autoAnimate; app.autoAnimate.clear();
-        for (int i = 0; i < 5; ++i) if (app.autoEngine == kEngineKeys[i]) engine = i;
-        resolved = resolveEngine(app, kEngineKeys[engine]);
-        review = app.autoReview; videoPath = app.autoVideo;
-        autoGo = true;
-    }
-    if (primaryButton(busy ? "Working..." : "Animate", !busy && !prompt.empty(), ImVec2(-1, 0)) || autoGo)
-        app.startMotion(prompt, resolved, review, videoPath);
-    if (busy) {
-        taskProgress(app.motionTask, false);
-        if (ImGui::Button("Cancel")) app.motionTask->cancel = true;
-    }
-    if (!lastError.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(.7f, .15f, .1f, 1));
-        ImGui::TextWrapped("%s", lastError.c_str());
-        ImGui::PopStyleColor();
-    }
-
-    if (ImGui::Button("Import a motion file (.bvh)...")) {
-        std::string f = openFileDialog(app.window, L"BVH motion\0*.bvh\0");
-        if (!f.empty()) {
-            auto e = std::make_shared<ClipEntry>();
-            std::string err;
-            if (!retargetBvh(readFile(f), app.character->rig, e->clip, &err)) lastError = "Could not use this motion file: " + err;
-            else {
-                e->engine = "motion-model";
-                e->prompt = fs::path(widen(f)).stem().u8string();
-                e->clip.name = e->prompt; e->clip.engine = e->engine; e->clip.prompt = e->prompt;
-                e->log.push_back("imported from a BVH file and retargeted from a human skeleton to the plush");
-                app.history.push_back(e);
-                app.selectedClip = (int)app.history.size() - 1;
-                app.saveClip(*e);
-                app.comparing = false;
-                app.play(e);
-            }
-        }
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Motion from any text-to-motion or video-to-motion model, or motion capture.\nHuman skeletons are fitted onto the plush automatically.");
-
-    heading("MOTIONS FOR THIS CHARACTER");
-    if (app.history.empty()) note("Nothing yet. Motions you make are kept here and saved with the character.");
-    for (int i = (int)app.history.size() - 1; i >= 0; --i) {
-        ClipEntry& e = *app.history[i];
-        ImGui::PushID(i);
-        char line[256];
-        char made[48] = "";
-        if (e.seconds >= .05) std::snprintf(made, sizeof made, ", made in %.1f s", e.seconds);
-        std::snprintf(line, sizeof line, "%s\n%s, %.1f s long%s", e.prompt.empty() ? e.clip.name.c_str() : e.prompt.substr(0, 60).c_str(),
-                      engineLabel(e.engine).c_str(), e.clip.duration(), made);
-        if (ImGui::Selectable(line, app.selectedClip == i, 0, ImVec2(0, ImGui::GetTextLineHeight() * 2.1f))) {
-            app.selectedClip = i;
-            app.comparing = false;
-            app.play(app.history[i]);
-        }
-        ImGui::PopID();
-    }
-    if (app.selectedClip >= 0 && app.selectedClip < (int)app.history.size()) {
-        auto entry = app.history[app.selectedClip];
-        if (ImGui::Button("Replay")) { app.comparing = false; app.play(entry); }
-        ImGui::SameLine();
-        if (ImGui::Button("Stop")) app.main.player.stop();
-        ImGui::SameLine();
-        if (ImGui::Button("Export GLB")) {
-            std::string f = saveFileDialog(app.window, L"glTF binary\0*.glb\0", L"glb", slug(app.item->name + "-" + entry->clip.name) + ".glb");
-            if (!f.empty()) {
-                std::string err;
-                std::vector<const Clip*> clips = {&entry->clip};
-                app.notify(exportGlb(*app.character, clips, f, &err) ? "Saved the model with this motion: " + f : "Export failed: " + err);
-            }
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The character and this motion in one file.\nOpens in Blender, Unity, Unreal or any glTF viewer.");
-        ImGui::SameLine();
-        if (ImGui::Button("Save video")) {
-            std::string f = saveFileDialog(app.window, L"MP4 video\0*.mp4\0", L"mp4", slug(app.item->name + "-" + entry->clip.name) + ".mp4");
-            if (!f.empty()) {
-                std::string err;
-                Stage temp;
-                temp.entry = entry;
-                temp.label = engineLabel(entry->engine);
-                app.notify(app.saveVideo({&temp}, f, &err) ? "Saved " + f : "Video failed: " + err);
-            }
-        }
-        if (ImGui::CollapsingHeader("What happened")) {
-            for (auto& l : entry->log) note("- " + l);
-            if (entry->log.empty()) note("No notes.");
-        }
-        if (ImGui::CollapsingHeader(entry->engine == "blender" ? "Blender commands" : "Motion script")) {
-            std::string text = entry->clip.script.is_null() ? std::string("(this motion has no script: it came as baked frames)") : entry->clip.script.dump(1);
-            ImGui::InputTextMultiline("##script", &text, ImVec2(-1, ImGui::GetTextLineHeight() * 16), ImGuiInputTextFlags_ReadOnly);
-        }
-    }
 }
 
 // ============================================================================================
@@ -357,7 +169,7 @@ void drawCreatePanel(App& app) {
     if (ImGui::Button("Export model (GLB)")) {
         std::string f = saveFileDialog(app.window, L"glTF binary\0*.glb\0", L"glb", slug(app.item->name) + ".glb");
         std::string err;
-        if (!f.empty()) app.notify(exportGlb(*app.character, {}, f, &err) ? "Saved " + f : "Export failed: " + err);
+        if (!f.empty() && app.character) app.notify(exportGlb(*app.character, {}, f, &err) ? "Saved " + f : "Export failed: " + err);
     }
     ImGui::SameLine();
     if (ImGui::Button("Delete from library")) ImGui::OpenPopup("Delete character?");
@@ -374,77 +186,6 @@ void drawCreatePanel(App& app) {
 }
 
 // ============================================================================================
-void drawComparePanel(App& app) {
-    static std::string prompt = "bored and slightly sulky";
-    static bool use[4] = {true, true, true, false};  // director, blender, model, offline
-    static bool review = false;
-    const char* keys[4] = {"director", "blender", "model", "offline"};
-    const char* labels[4] = {"Direct generation (the AI writes the motion)", "AI drives Blender", "Motion model (text-to-motion service)", "Built-in motions (no AI, baseline)"};
-    if (!app.character) { note("Pick a character first."); return; }
-
-    heading("ONE PROMPT, SEVERAL ENGINES, SIDE BY SIDE");
-    note("The same character performs the same prompt with each engine, so the quality can be judged directly.");
-    ImGui::InputTextMultiline("##cprompt", &prompt, ImVec2(-1, ImGui::GetTextLineHeight() * 3.2f));
-    const char* examples[] = {"bored and slightly sulky", "a welcoming motion, as if full after a big meal", "a slow, sleepy welcoming motion"};
-    for (int i = 0; i < 3; ++i) {
-        ImGui::PushID(i);
-        if (ImGui::SmallButton(examples[i])) prompt = examples[i];
-        ImGui::PopID();
-    }
-    heading("ENGINES");
-    for (int i = 0; i < 4; ++i) ImGui::Checkbox(labels[i], &use[i]);
-    ImGui::Checkbox("Vision check for direct generation", &review);
-
-    bool busy = running(app.compareTask);
-    bool autoGo = false;
-    if (!app.autoCompare.empty() && !busy) {
-        std::string a = app.autoCompare; app.autoCompare.clear();
-        size_t bar = a.find('|');
-        prompt = a.substr(0, bar);
-        std::string list = bar == std::string::npos ? "director,offline" : a.substr(bar + 1);
-        for (int i = 0; i < 4; ++i) use[i] = list.find(keys[i]) != std::string::npos;
-        autoGo = true;
-    }
-    int count = use[0] + use[1] + use[2] + use[3];
-    if (primaryButton(busy ? "Working..." : "Run comparison", !busy && count > 0 && !prompt.empty(), ImVec2(-1, 0)) || autoGo) {
-        std::vector<std::string> engines;
-        for (int i = 0; i < 4; ++i) if (use[i]) engines.push_back(keys[i]);
-        app.startCompare(prompt, engines, review);
-    }
-    if (busy) {
-        taskProgress(app.compareTask, false);
-        if (ImGui::Button("Cancel")) app.compareTask->cancel = true;
-    }
-    if (!app.compare.empty()) {
-        heading("RESULT");
-        for (auto& s : app.compare) {
-            ImGui::Text("%s", s->label.c_str());
-            note(s->note);
-        }
-        if (!busy) {
-            if (ImGui::Button("Replay all")) {
-                app.comparing = true;
-                for (auto& s : app.compare)
-                    if (s->entry) s->player.play(&s->entry->clip);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Save video")) {
-                std::string f = saveFileDialog(app.window, L"MP4 video\0*.mp4\0", L"mp4", "compare-" + slug(prompt) + ".mp4");
-                if (!f.empty()) {
-                    std::vector<Stage*> stages;
-                    for (auto& s : app.compare)
-                        if (s->entry) stages.push_back(s.get());
-                    std::string err;
-                    app.notify(!stages.empty() && app.saveVideo(stages, f, &err) ? "Saved " + f : "Video failed: " + err);
-                }
-            }
-            ImGui::SameLine();
-            if (ImGui::Button(app.comparing ? "Back to single view" : "Show side by side")) app.comparing = !app.comparing;
-        }
-    }
-}
-
-// ============================================================================================
 const Preset kLlmPresets[] = {
     {"Claude (Anthropic)", "anthropic", "https://api.anthropic.com", "claude-opus-5-5", "ANTHROPIC_API_KEY"},
     {"OpenAI", "openai", "https://api.openai.com/v1", "", "OPENAI_API_KEY"},
@@ -452,13 +193,16 @@ const Preset kLlmPresets[] = {
     {"Ollama on this PC", "openai", "http://127.0.0.1:11434/v1", "", ""},
     {"Office gateway (OpenAI-compatible)", "openai", "", "", "OFFICE_LLM_KEY"},
     {"Office gateway (Anthropic-compatible)", "anthropic", "", "claude-opus-5-5", "OFFICE_LLM_KEY"},
+    // No key: a command-line tool that is installed and signed in on this PC. The request goes to its standard input.
+    {"Gemini CLI (no key)", "cli", "gemini -p \"Answer the request given on standard input. Reply with the JSON object only.\"", "", ""},
+    {"Codex CLI (no key)", "cli", "codex exec \"Answer the request given on standard input. Reply with the JSON object only.\"", "", ""},
+    {"Claude Code CLI (no key)", "cli", "claude -p \"Answer the request given on standard input. Reply with the JSON object only.\"", "", ""},
 };
 const Preset kImagePresets[] = {
     {"Gemini image", "gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.1-flash-image", "GEMINI_API_KEY"},
     {"OpenAI-compatible images", "openai", "https://api.openai.com/v1", "", "OPENAI_API_KEY"},
 };
 const Preset kMeshPresets[] = {{"Tripo", "tripo", "https://api.tripo3d.ai/v2/openapi", "", "TRIPO_API_KEY"}};
-const Preset kMotionPresets[] = {{"BVH over HTTP", "bvh-http", "", "", "MOTION_API_KEY"}};
 
 std::map<std::string, std::string> g_testResult;
 
@@ -488,10 +232,13 @@ void roleEditor(App& app, const char* role, const char* title, const char* what,
     };
     // the technical fields: always shown in the advanced view, folded away in the simple one
     if (!compact || ImGui::TreeNode("More (format, address, model)")) {
-        field("Format", e.api, "anthropic, openai, gemini, tripo, bvh-http");
-        field("Address", e.url, "https://...");
-        field("Model", e.model, "model name, as the service calls it");
-        field("Key name", e.keyEnv, "name of the key, for example OFFICE_LLM_KEY");
+        const bool cli = e.api == "cli";
+        field("Format", e.api, "anthropic, openai, cli, gemini, tripo");
+        if (cli) field("Command", e.url, "the command to run, for example: gemini -p \"...\"");
+        else field("Address", e.url, "https://...");
+        field("Model", e.model, cli ? "optional: replaces {model} in the command" : "model name, as the service calls it");
+        field("Key name", e.keyEnv, cli ? "leave empty: the tool signs in by itself" : "name of the key, for example OFFICE_LLM_KEY");
+        if (cli) note("This command runs once for every request. The request goes to its standard input and what it prints is the answer. Run it once in a terminal first, to sign in.");
         if (compact) ImGui::TreePop();
     } else if (e.configured()) {
         note("Now: " + e.api + (e.model.empty() ? "" : ", " + e.model));
@@ -529,12 +276,11 @@ void roleEditor(App& app, const char* role, const char* title, const char* what,
 }
 
 void drawSettingsRows(App& app, bool compact) {
-    roleEditor(app, "llm", "Language model", compact ? "Writes the motions. Pick your service, paste its key, press Test." : "Writes the motions and the Blender commands. Any Anthropic-format or OpenAI-compatible service works.", kLlmPresets, 6, compact);
+    roleEditor(app, "llm", "Language model", compact ? "Plans the motions and their changes. Pick your service, paste its key, press Test." : "Plans the motions and their changes as Blender commands. Any Anthropic-format or OpenAI-compatible service works.", kLlmPresets, 9, compact);
     roleEditor(app, "mesh", "3D service", "Builds the 3D model for a new character.", kMeshPresets, 1, compact);
     if (!compact || ImGui::CollapsingHeader("Optional services")) {
         roleEditor(app, "image", "Image model (optional)", "Paints a concept picture first. Without it the 3D service works from the text.", kImagePresets, 2, compact);
-        roleEditor(app, "vision", "Vision model (optional)", "Looks at rendered frames and at reference videos. Leave empty to use the language model, if it accepts pictures.", kLlmPresets, 6, compact);
-        roleEditor(app, "motion", "Motion model (optional)", "A text-to-motion service that answers with BVH. See docs/PROVIDERS.md for the small contract.", kMotionPresets, 1, compact);
+        roleEditor(app, "vision", "Vision model (optional)", "Looks at a reference video. Leave empty to use the language model, if it accepts pictures. A command-line tool cannot do this job.", kLlmPresets, 6, compact);
     }
 }
 

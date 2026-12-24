@@ -1,13 +1,13 @@
 # PlushKit (Plush Studio)
 
-**Last updated:** 22 Dec 2026
+**Last updated:** 24 Dec 2026
 
 | | |
 |---|---|
 | **What it is** | A native Windows app (C++) that makes plush characters from a prompt, keeps them in a library, and animates any of them from a prompt. Built as a proof of concept on how good AI-generated character motion can get |
 | **Status** | prototype |
 | **Owner of the work** | Yash. Built for a PoC at Yash's workplace: the concept was shared, no workplace code or data is in this folder |
-| **Code** | Local git only, in this folder. Not pushed anywhere |
+| **Code** | GitHub: `yashprakash28/plushkit`. Animation work is on the branch `animation/iterative-blender-plan` |
 | **Live link** | None |
 
 ## Where things are
@@ -15,7 +15,8 @@
 | Need | Go to |
 |---|---|
 | How to run and build | [README.md](README.md) |
-| Connecting or swapping AI services and keys | [docs/PROVIDERS.md](docs/PROVIDERS.md) |
+| **How animation works now: change a motion in plain words** | [docs/ANIMATION.md](docs/ANIMATION.md) |
+| Connecting a language model: API key, internal key, or a command-line tool | [docs/PROVIDERS.md](docs/PROVIDERS.md) |
 | The motion script format and controls | [docs/MOTION_SCRIPT.md](docs/MOTION_SCRIPT.md) |
 | **The PoC report: answers to the brief, architecture, the AI algorithm, choices** | [docs/POC_REPORT.md](docs/POC_REPORT.md) and [docs/POC_REPORT.txt](docs/POC_REPORT.txt) |
 | Shorter findings notes and the tool survey | [docs/FINDINGS.md](docs/FINDINGS.md) |
@@ -39,6 +40,7 @@
 | 3 | Tested flows, fixes, docs and packaging |
 | 4 | Live tests with Gemini and Tripo, Gemini as the default language and image model |
 | 5 | Simple three-step screen with the two-approach switch, Advanced view, PoC report |
+| 6 | Animation branch: Blender only, change a motion in words or with sliders, versions, command-line tool and internal-key access |
 
 ## Secrets
 
@@ -50,6 +52,6 @@ Tripo credits from an existing balance: 3 generations, 70 credits (580 left on 2
 
 ## Open items
 
-- The motion-model route has not been run against a live text-to-motion service.
-- The Anthropic format has not completed a real call: the test account had no credit.
-- This project is not yet listed in `projects/INDEX.md`, and the Tripo credits are not in `finance/expenses.csv`. Both left untouched on purpose: the instruction for this work was to change nothing outside this folder.
+- The animation branch has not been run with a real language model, on a real Windows PC, or with real Gemini CLI or Codex CLI. See "What was tested" in [docs/ANIMATION.md](docs/ANIMATION.md).
+- `PlushStudio.exe` in this folder was cross-compiled with MinGW. Build with `build.bat` on the office PC.
+- This project is not yet listed in `projects/INDEX.md`, and the Tripo credits are not in `finance/expenses.csv`. Both left untouched on purpose.

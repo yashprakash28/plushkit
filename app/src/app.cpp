@@ -5,6 +5,8 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -56,14 +58,21 @@ unsigned textureFromBytes(Renderer& r, const std::string& bytes) {
     return t;
 }
 
-// Renders the stages' clips frame by frame, side by side, into an MP4.
+// Renders the stages' motions frame by frame, side by side, into an MP4. They are drawn as they
+// look in the app: breathing and blinking included, and a motion that repeats goes round twice.
 bool App::saveVideo(const std::vector<Stage*>& stages, const std::string& path, std::string* err) {
     if (!character || stages.empty()) { if (err) *err = "nothing to record"; return false; }
     const int n = (int)stages.size();
     const int cellW = n == 1 ? 960 : (n == 2 ? 800 : 640), cellH = n == 1 ? 960 : 800;
     const int W = cellW * n, H = cellH, fps = 30;
+    std::vector<Clip> clips;
     float length = 0;
-    for (auto* s : stages) length = std::max(length, s->entry->clip.duration());
+    for (auto* s : stages) {
+        if (!s->entry) { if (err) *err = "nothing to record"; return false; }
+        clips.push_back(bakeAlive(character->rig, s->entry->clip));
+        const Clip& c = clips.back();
+        length = std::max(length, c.loop ? c.duration() * 2 - c.loopStart : c.duration() + .6f);
+    }
     VideoWriter writer;
     if (!writer.open(path, W, H, fps, err)) return false;
     Target t;
@@ -72,12 +81,14 @@ bool App::saveVideo(const std::vector<Stage*>& stages, const std::string& path, 
     RenderOptions opt = options;
     opt.skeleton = false;
     Camera cam;
-    const int total = (int)((length + .6f) * fps);
+    const int total = (int)(length * fps);
     for (int f = 0; f < total; ++f) {
         for (int i = 0; i < n; ++i) {
-            const Clip& clip = stages[i]->entry->clip;
+            const Clip& clip = clips[(size_t)i];
+            float time = (float)f / fps;
+            time = clip.loop ? loopTime(time, clip.duration(), clip.loopStart) : std::min(time, clip.duration());
             Skin skin;
-            character->rig.skinMatrices(clip.sample(std::min((float)f / fps, clip.duration())), skin);
+            character->rig.skinMatrices(clip.sample(time), skin);
             renderer.draw(t, *character, skin, cam, opt);
             std::vector<uint8_t> px = renderer.readPixels(t);
             for (int y = 0; y < cellH; ++y)
@@ -103,7 +114,12 @@ const Clip* App::idleFor(const std::string& mood) {
 }
 
 void App::select(LibraryItem* it) {
-    if (!it) { item = nullptr; character = nullptr; return; }
+    if (!it) {
+        main.player = Player();  // lets go of the clip it was playing before the motions are dropped
+        item = nullptr; character = nullptr;
+        main.entry.reset(); compare.clear(); comparing = false; history.clear(); current.reset(); draft.reset();
+        return;
+    }
     std::string err;
     Character* ch = library.load(*it, &err);
     if (!ch) { notify("Could not open " + it->name + ": " + err); return; }
@@ -127,79 +143,55 @@ void App::select(LibraryItem* it) {
     compare.clear();
     comparing = false;
     history.clear();
-    selectedClip = -1;
+    current.reset();
+    draft.reset();
+    motionError.clear();
+    motionNote.clear();
     loadClips();
 }
 
-void App::play(std::shared_ptr<ClipEntry> entry) {
-    if (!entry || !character) return;
-    main.entry = entry;
-    main.player.play(&entry->clip);
+std::string ClipEntry::title() const {
+    std::string t = jsonText(clip.script, "title");
+    if (t.empty()) t = clip.name;
+    return t.empty() ? (prompt.empty() ? std::string("Motion") : prompt) : t;
 }
 
-Picture App::renderSheet(const Rig& rig, const Clip& clip, int frames) {
-    Picture out;
-    if (!character || clip.frames.empty()) return out;
-    const int cols = 4, rows = (frames + cols - 1) / cols, cell = 384;
-    Target t;
-    renderer.resize(t, cell, cell);
-    std::vector<uint8_t> sheet((size_t)cols * cell * rows * cell * 4, 255);
-    Camera cam;
-    cam.yaw = 14; cam.pitch = 6; cam.distance = 3.3f;
-    RenderOptions opt = options;
-    opt.fur = false; opt.skeleton = false;
-    for (int i = 0; i < frames; ++i) {
-        float time = clip.duration() * (float)i / (float)std::max(1, frames - 1);
-        Skin skin;
-        rig.skinMatrices(clip.sample(time), skin);
-        renderer.draw(t, *character, skin, cam, opt);
-        std::vector<uint8_t> px = renderer.readPixels(t);
-        int cx = (i % cols) * cell, cy = (i / cols) * cell;
-        for (int y = 0; y < cell; ++y)
-            std::copy(px.begin() + (size_t)y * cell * 4, px.begin() + (size_t)(y + 1) * cell * 4, sheet.begin() + ((size_t)(cy + y) * cols * cell + cx) * 4);
-    }
-    renderer.destroy(t);
-    out.mime = "image/jpeg";
-    stbi_write_jpg_to_func([](void* ctx, void* data, int size) { ((std::string*)ctx)->append((const char*)data, size); }, &out.bytes,
-                           cols * cell, rows * cell, 4, sheet.data(), 85);
-    return out;
-}
-
-SheetRenderer App::sheetService() {
-    return [this](const Rig& rig, const Clip& clip, int frames) {
-        auto promise = std::make_shared<std::promise<Picture>>();
-        std::future<Picture> future = promise->get_future();
-        const Rig* r = &rig;
-        const Clip* c = &clip;
-        postToMain([this, promise, r, c, frames] { promise->set_value(renderSheet(*r, *c, frames)); });
-        return future.get();
-    };
-}
-
-void App::saveClip(const ClipEntry& e) {
+// One file per version: library/<character>/clips/NNN-name.json. A file holds the plan (so the
+// motion can be changed again), the frames Blender baked (so it plays at once) and where the
+// version came from.
+void App::saveClip(ClipEntry& e) {
     if (!item) return;
     std::string dir = library.folder(item->id) + "/clips";
     std::error_code ec;
     fs::create_directories(fs::path(widen(dir)), ec);
-    int n = 1;
-    for (auto& f : fs::directory_iterator(fs::path(widen(dir)), ec)) { (void)f; ++n; }
-    char num[8];
-    std::snprintf(num, sizeof num, "%03d", n);
-    json j = {{"name", e.clip.name}, {"engine", e.engine}, {"prompt", e.prompt}, {"idle", e.clip.idle}, {"fps", e.clip.fps},
-              {"seconds", e.seconds}, {"log", e.log}, {"script", e.clip.script}};
-    if (e.engine != "director" && e.engine != "built-in") {  // these cannot be re-baked from the script
-        json frames = json::array();
-        for (auto& pose : e.clip.frames) {
-            json row = json::array();
-            for (auto& b : pose) for (float v : {b.t.x, b.t.y, b.t.z, b.r.x, b.r.y, b.r.z, b.r.w, b.s.x, b.s.y, b.s.z}) row.push_back(std::round(v * 1e5f) / 1e5f);
-            frames.push_back(row);
-        }
-        j["frames"] = frames;
-        j["breath"] = e.clip.breath; j["breath_rate"] = e.clip.breathRate;
+    if (e.file.empty()) {
+        // highest number + 1: counting files would reuse a number after one was deleted
+        int highest = 0;
+        for (auto& f : fs::directory_iterator(fs::path(widen(dir)), ec)) highest = std::max(highest, std::atoi(narrow(f.path().filename().wstring()).c_str()));
+        char num[16];
+        std::snprintf(num, sizeof num, "%03d", highest + 1);
+        e.file = dir + "/" + num + "-" + slug(e.title()) + (e.version > 1 ? "-v" + std::to_string(e.version) : "") + ".json";
     }
-    writeFile(dir + "/" + num + "-" + slug(e.prompt.empty() ? e.clip.name : e.prompt) + ".json", j.dump());
+    json changes = json::array();
+    for (auto& c : e.changes) changes.push_back({c.first, c.second});
+    json j = {{"format", 2}, {"name", e.clip.name}, {"engine", e.engine}, {"prompt", e.prompt}, {"idle", e.clip.idle}, {"fps", e.clip.fps},
+              {"seconds", e.seconds}, {"log", e.log}, {"script", e.clip.script},
+              {"motion_id", e.motionId}, {"version", e.version}, {"parent", e.parent}, {"request", e.request}, {"summary", e.summary},
+              {"changes", changes}, {"kept", e.kept}, {"rig", e.rig}};
+    json frames = json::array();
+    for (auto& pose : e.baked) {
+        json row = json::array();
+        for (auto& b : pose) for (float v : {b.t.x, b.t.y, b.t.z, b.r.x, b.r.y, b.r.z, b.r.w, b.s.x, b.s.y, b.s.z}) row.push_back(std::round(v * 1e5f) / 1e5f);
+        frames.push_back(row);
+    }
+    j["frames"] = frames;
+    j["breath"] = e.clip.breath; j["breath_rate"] = e.clip.breathRate;
+    if (!writeFile(e.file, j.dump())) notify("Could not save the motion in " + dir);
 }
 
+// Reads every saved motion of the selected character. Files from before versions existed, and
+// motions made by engines this app no longer has, still open: the first as one-version motions
+// that can be changed, the second to play and export.
 void App::loadClips() {
     if (!item || !character) return;
     std::string dir = library.folder(item->id) + "/clips";
@@ -209,37 +201,61 @@ void App::loadClips() {
         if (f.path().extension() == ".json") files.push_back(narrow(f.path().wstring()));
     std::sort(files.begin(), files.end());
     for (auto& file : files) {
-        json j = json::parse(readFile(file), nullptr, false);
-        if (!j.is_object()) continue;
-        auto e = std::make_shared<ClipEntry>();
-        e->engine = j.value("engine", std::string());
-        e->prompt = j.value("prompt", std::string());
-        e->seconds = j.value("seconds", 0.0);
-        if (j.contains("log")) for (auto& l : j["log"]) e->log.push_back(l.get<std::string>());
-        if (j.contains("frames") && j["frames"].is_array() && !j["frames"].empty()) {
-            for (auto& row : j["frames"]) {
-                if (row.size() != BONE_COUNT * 10) continue;
-                Pose pose;
-                for (int b = 0; b < BONE_COUNT; ++b) {
-                    auto v = [&](int k) { return row[b * 10 + k].get<float>(); };
-                    pose[b].t = {v(0), v(1), v(2)}; pose[b].r = {v(3), v(4), v(5), v(6)}; pose[b].s = {v(7), v(8), v(9)};
+        try {
+            json j = json::parse(readFile(file), nullptr, false);
+            if (!j.is_object()) continue;
+            auto e = std::make_shared<ClipEntry>();
+            e->file = file;
+            std::replace(e->file.begin(), e->file.end(), '\\', '/');
+            e->engine = jsonText(j, "engine");
+            e->prompt = jsonText(j, "prompt");
+            e->seconds = jsonNumber(j, "seconds", 0);
+            if (j.contains("log") && j["log"].is_array())
+                for (auto& l : j["log"]) if (l.is_string()) e->log.push_back(l.get<std::string>());
+            if (j.contains("frames") && j["frames"].is_array() && !j["frames"].empty()) {
+                for (auto& row : j["frames"]) {
+                    if (!row.is_array() || row.size() != BONE_COUNT * 10) continue;
+                    Pose pose;
+                    for (int b = 0; b < BONE_COUNT; ++b) {
+                        auto v = [&](int k) { return row[(size_t)(b * 10 + k)].get<float>(); };
+                        pose[b].t = {v(0), v(1), v(2)}; pose[b].r = {v(3), v(4), v(5), v(6)}; pose[b].s = {v(7), v(8), v(9)};
+                    }
+                    e->clip.frames.push_back(pose);
                 }
-                e->clip.frames.push_back(pose);
+                e->clip.fps = (float)jsonNumber(j, "fps", 30);
+                if (j.contains("breath") && j["breath"].is_array()) e->clip.breath = j["breath"].get<std::vector<float>>();
+                if (j.contains("breath_rate") && j["breath_rate"].is_array()) e->clip.breathRate = j["breath_rate"].get<std::vector<float>>();
+                if (j.contains("script")) e->clip.script = j["script"];
+            } else {  // a motion script from the engine that wrote key poses: bake it again
+                ScriptCheck c = validateScript(j.contains("script") ? j["script"] : json::object());
+                if (!c.problems.empty()) continue;
+                e->clip = bakeScript(character->rig, c.clean);
             }
-            e->clip.fps = j.value("fps", 30.f);
-            if (j.contains("breath")) e->clip.breath = j["breath"].get<std::vector<float>>();
-            if (j.contains("breath_rate")) e->clip.breathRate = j["breath_rate"].get<std::vector<float>>();
-            e->clip.script = j.value("script", json());
-        } else {
-            ScriptCheck c = validateScript(j.value("script", json::object()));
-            if (!c.problems.empty()) continue;
-            e->clip = bakeScript(character->rig, c.clean);
+            if (e->clip.frames.empty()) continue;
+            e->clip.name = jsonText(j, "name", "motion");
+            e->clip.idle = jsonText(j, "idle", "neutral");
+            e->clip.engine = e->engine; e->clip.prompt = e->prompt;
+            e->clip.loop = false; e->clip.loopStart = 0;
+            e->baked = e->clip.frames;
+            std::string stem = narrow(fs::path(widen(file)).stem().wstring());
+            e->motionId = jsonText(j, "motion_id", "file-" + stem);
+            e->version = std::max(1, (int)jsonNumber(j, "version", 1));
+            e->parent = std::max(0, (int)jsonNumber(j, "parent", 0));
+            e->request = jsonText(j, "request", e->prompt);
+            e->summary = jsonText(j, "summary");
+            e->kept = jsonText(j, "kept");
+            e->rig = jsonText(j, "rig");
+            if (j.contains("changes") && j["changes"].is_array())
+                for (auto& c : j["changes"])
+                    if (c.is_array() && c.size() == 2 && c[0].is_string() && c[1].is_string()) e->changes.push_back({c[0].get<std::string>(), c[1].get<std::string>()});
+            const json& plan = e->clip.script;
+            e->editable = e->engine == "blender" && plan.is_object() && plan.contains("commands") && plan["commands"].is_array() && !plan["commands"].empty();
+            if (e->editable) migratePlan(e->clip.script);
+            setLooping(*e, e->editable && jsonFlag(e->clip.script, "loop"));
+            history.push_back(e);
+        } catch (const std::exception&) {
+            continue;  // a damaged file must not stop the others from loading
         }
-        if (e->clip.frames.empty()) continue;
-        e->clip.name = j.value("name", std::string("motion"));
-        e->clip.idle = j.value("idle", std::string("neutral"));
-        e->clip.engine = e->engine; e->clip.prompt = e->prompt;
-        history.push_back(e);
     }
 }
 
@@ -425,38 +441,42 @@ void drawViewport(App& app, float x, float width, float height, float dt) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 ink = IM_COL32(60, 52, 46, 255), soft = IM_COL32(120, 108, 98, 255);
     const float pad = 16;
+    const float timeline = timelineHeight(app);  // the strip under the character, when a motion is open
+    const float stageH = height - timeline;
     if (app.comparing && !app.compare.empty()) {
         float cw = width / (float)app.compare.size();
         for (size_t i = 0; i < app.compare.size(); ++i) {
             Stage& s = *app.compare[i];
             ImVec2 p(x + cw * (float)i, 0);
             ImGui::PushID((int)i);
-            drawStage(app, s, p, ImVec2(cw, height), dt, false);
+            drawStage(app, s, p, ImVec2(cw, stageH), dt, false);
             ImGui::PopID();
-            if (i) dl->AddLine(p, ImVec2(p.x, height), IM_COL32(221, 211, 200, 255), 1);
+            if (i) dl->AddLine(p, ImVec2(p.x, stageH), IM_COL32(221, 211, 200, 255), 1);
             const float top = app.advanced ? pad + ImGui::GetFontSize() * 2.2f : pad;  // below the view switches, when they show
-            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.15f, ImVec2(p.x + pad, top), ink, s.label.c_str());
-            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + pad, top + ImGui::GetFontSize() * 1.5f), soft, s.note.c_str(), nullptr, cw - pad * 2);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.25f, ImVec2(p.x + pad, top), ink, s.label.c_str());
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + pad, top + ImGui::GetFontSize() * 1.6f), soft, s.note.c_str(), nullptr, cw - pad * 2);
         }
     } else {
-        drawStage(app, app.main, ImVec2(x, 0), ImVec2(width, height), dt, false);
+        drawStage(app, app.main, ImVec2(x, 0), ImVec2(width, stageH), dt, false);
         if (app.character) {
-            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.25f, ImVec2(x + pad, pad), ink, app.item->name.c_str());
-            const Clip* c = app.main.player.current();
-            std::string line;
-            if (app.main.entry && c == &app.main.entry->clip) {
-                char t[64];
-                std::snprintf(t, sizeof t, "  %.1f / %.1f s", std::min(app.main.player.time(), c->duration()), c->duration());
-                line = "Playing: " + c->name + " (" + app.main.entry->engine + ")" + t;
-            } else if (c) line = "Idle: " + c->idle;
+            auto shown = app.shown();
+            std::string title = shown ? shown->title() : app.item->name, line;
+            if (!shown) line = "Idle, breathing and blinking";
+            else if (app.busy() && app.working == "change") line = "This version keeps playing while the change is made";
+            else if (app.busy() && app.working == "rig") line = "Updating for the new rig";
+            else if (shown->version == 0) line = "Slider change, not kept yet";
+            else if (!shown->editable) line = "Made by an earlier engine";
+            else line = "Version " + std::to_string(shown->version);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.25f, ImVec2(x + pad, pad), ink, title.c_str());
             dl->AddText(ImVec2(x + pad, pad + ImGui::GetFontSize() * 1.6f), soft, line.c_str());
-            dl->AddText(ImVec2(x + pad, height - pad - ImGui::GetFontSize()), soft, "Drag to turn, scroll to zoom, double-click to reset");
+            if (!shown) dl->AddText(ImVec2(x + pad, stageH - pad - ImGui::GetFontSize()), soft, "Drag to turn, scroll to zoom, double-click to reset");
         } else {
             const char* msg = "Pick a character from the library, or create a new one.";
             ImVec2 ts = ImGui::CalcTextSize(msg);
-            dl->AddText(ImVec2(x + (width - ts.x) * .5f, height * .5f), soft, msg);
+            dl->AddText(ImVec2(x + (width - ts.x) * .5f, stageH * .5f), soft, msg);
         }
     }
+    if (timeline > 0) drawTimeline(app, x, stageH, width, timeline);
     if (app.advanced) {
         // view switches, top right
         ImGui::SetCursorScreenPos(ImVec2(x + width - 250 * ImGui::GetIO().FontGlobalScale, pad - 4));
@@ -472,7 +492,7 @@ void drawViewport(App& app, float x, float width, float height, float dt) {
     }
     if (!app.toast.empty() && glfwGetTime() < app.toastUntil) {
         ImVec2 ts = ImGui::CalcTextSize(app.toast.c_str(), nullptr, false, width - 80);
-        ImVec2 p(x + (width - ts.x) * .5f - 14, height - ts.y - 70);
+        ImVec2 p(x + (width - ts.x) * .5f - 14, stageH - ts.y - 70);
         dl->AddRectFilled(p, ImVec2(p.x + ts.x + 28, p.y + ts.y + 20), IM_COL32(43, 38, 34, 235), 10);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + 14, p.y + 10), IM_COL32_WHITE, app.toast.c_str(), nullptr, width - 80);
     }
@@ -510,14 +530,20 @@ void makeStarters(App& app) {
 }  // namespace
 
 int runStudio(int argc, char** argv) {
-    // Self-test options: --uishot out.png [--tab 0..3] [--frames N] [--select id] [--animate "prompt"] [--engine key]
-    //   [--create species:bear|file:x.glb|ai:prompt] [--compare "prompt|director,offline"] [--wait seconds]
+    // Self-test options, all optional:
+    //   --uishot out.png      draw into a picture instead of a visible window, save it at the end and quit
+    //   --do "step;step;..."  run steps one after the other (see App::runTestStep), for example
+    //                         --do "animate:do snoring;change:softer snoring;shot:after.png"
+    //   --select id  --advanced  --tab 0..2  --settings  --new  --yaw deg  --nofur  --wait seconds
+    //   --create species:bear|file:x.glb|ai:prompt
+    //   --llm-url http://127.0.0.1:port/v1 [--llm-api openai]   use a stand-in language model
+    //   --dump-prompt folder  write the instructions the language model gets, and quit
     std::map<std::string, std::string> arg;
     for (int i = 1; i < argc; ++i) {
         std::string k = argv[i];
         if (k.rfind("--", 0) == 0) { if (i + 1 < argc && std::string(argv[i + 1]).rfind("--", 0) != 0) arg[k] = argv[++i]; else arg[k] = "1"; }
     }
-    const bool selfTest = arg.count("--uishot") > 0;
+    const bool selfTest = arg.count("--uishot") > 0 || arg.count("--do") > 0;
     if (!glfwInit()) { MessageBoxW(nullptr, L"Could not start the graphics system.", L"Plush Studio", MB_ICONERROR); return 1; }
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
@@ -542,8 +568,12 @@ int runStudio(int argc, char** argv) {
     float sx = 1, sy = 1;
     glfwGetWindowContentScale(app.window, &sx, &sy);
     const float fontSize = std::round(17 * sx);
-    if (fs::exists("C:/Windows/Fonts/segoeui.ttf")) io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", fontSize);
-    else { ImFontConfig fc; fc.SizePixels = std::round(13 * sx); io.Fonts->AddFontDefault(&fc); }
+    static const ImWchar glyphs[] = {0x0020, 0x00FF, 0x2190, 0x2193, 0};  // Latin, and the four arrows
+    ImFont* font = nullptr;
+    if (fs::exists("C:/Windows/Fonts/segoeui.ttf")) font = io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", fontSize, nullptr, glyphs);
+    if (!font) { ImFontConfig fc; fc.SizePixels = std::round(13 * sx); font = io.Fonts->AddFontDefault(&fc); }
+    io.Fonts->Build();
+    if (font && font->FindGlyphNoFallback((ImWchar)0x2192)) app.arrow = "\xE2\x86\x92";
     io.FontGlobalScale = 1;
     applyStyle(sx);
     ImGui_ImplGlfw_InitForOpenGL(app.window, true);
@@ -562,8 +592,8 @@ int runStudio(int argc, char** argv) {
         Character tmp;
         buildPlushBody(speciesByName("bear"), tmp);
         addFace(tmp);
-        writeFile(arg["--dump-prompt"] + "/director_prompt.txt", directorSystemPrompt(app.bank));
-        writeFile(arg["--dump-prompt"] + "/blender_prompt.txt", blenderSystemPrompt(tmp.rig));
+        writeFile(arg["--dump-prompt"] + "/create_prompt.txt", blenderSystemPrompt(tmp.rig, false));
+        writeFile(arg["--dump-prompt"] + "/change_prompt.txt", blenderSystemPrompt(tmp.rig, true));
         return 0;
     }
     app.library.open(app.root);
@@ -576,18 +606,20 @@ int runStudio(int argc, char** argv) {
     app.showSettings = arg.count("--settings") > 0;
     app.showNew = arg.count("--new") > 0;
     if (arg.count("--select")) if (LibraryItem* it = app.library.find(arg["--select"])) app.select(it);
-    app.autoAnimate = arg.count("--animate") ? arg["--animate"] : "";
-    app.autoEngine = arg.count("--engine") ? arg["--engine"] : "auto";
-    app.autoReview = arg.count("--review") > 0;
-    app.autoVideo = arg.count("--video") ? arg["--video"] : "";
     app.autoCreate = arg.count("--create") ? arg["--create"] : "";
-    app.autoCompare = arg.count("--compare") ? arg["--compare"] : "";
-    if (!app.autoAnimate.empty()) wantedTab = tab = 0;
     if (!app.autoCreate.empty()) wantedTab = tab = 1;
-    if (!app.autoCompare.empty()) wantedTab = tab = 2;
+    if (arg.count("--do")) {
+        std::string all = arg["--do"], step;
+        for (char c : all + ";") {
+            if (c != ';') { step.push_back(c); continue; }
+            if (!step.empty()) app.testSteps.push_back(step);
+            step.clear();
+        }
+    }
     if (arg.count("--yaw")) app.camera.yaw = (float)std::atof(arg["--yaw"].c_str());
+    if (arg.count("--nofur")) app.options.fur = false;  // much faster where there is no graphics card
     Target screen;
-    int frameNo = 0, quietFrames = 0;
+    int frameNo = 0;
     const double waitAfter = arg.count("--wait") ? std::atof(arg["--wait"].c_str()) : 1.0;
     double idleSince = -1;
     double last = glfwGetTime();
@@ -628,8 +660,8 @@ int runStudio(int argc, char** argv) {
         ImGui::BeginChild("body", ImVec2(0, -footer));
         if (app.advanced) {
             if (ImGui::BeginTabBar("tabs")) {
-                const char* names[] = {"Animate", "Create", "Compare", "Settings"};
-                for (int i = 0; i < 4; ++i) {
+                const char* names[] = {"Animate", "Create", "Settings"};
+                for (int i = 0; i < 3; ++i) {
                     ImGuiTabItemFlags flags = wantedTab == i ? ImGuiTabItemFlags_SetSelected : 0;
                     if (ImGui::BeginTabItem(names[i], nullptr, flags)) {
                         tab = i;
@@ -637,7 +669,6 @@ int runStudio(int argc, char** argv) {
                         ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
                         if (i == 0) drawAnimatePanel(app);
                         else if (i == 1) drawCreatePanel(app);
-                        else if (i == 2) drawComparePanel(app);
                         else drawSettingsPanel(app);
                         ImGui::PopTextWrapPos();
                         ImGui::EndChild();
@@ -650,7 +681,7 @@ int runStudio(int argc, char** argv) {
         } else {
             ImGui::BeginChild("content", ImVec2(0, 0));
             ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
-            drawSimplePanel(app);
+            drawAnimatePanel(app);
             ImGui::PopTextWrapPos();
             ImGui::EndChild();
         }
@@ -660,7 +691,7 @@ int runStudio(int argc, char** argv) {
         if (ImGui::Button("Settings")) app.showSettings = true;
         ImGui::SameLine();
         ImGui::Checkbox("Advanced", &app.advanced);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shows every option: all four engines, the vision check, reference video,\nmotion files, the full Create and Compare screens, and view switches.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shows every option: the full Create and Settings screens,\nand switches for fur, skeleton and the alive layer.");
         drawDialogs(app);
         ImGui::End();
 
@@ -671,27 +702,32 @@ int runStudio(int argc, char** argv) {
             app.renderer.beginTarget(screen, Vec3(.94f, .90f, .86f));
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             auto busyTask = [](const std::unique_ptr<Task>& t) { return t && t->running.load(); };
-            bool busy = busyTask(app.motionTask) || busyTask(app.createTask) || busyTask(app.compareTask) || busyTask(app.testTask) ||
-                        !app.autoAnimate.empty() || !app.autoCreate.empty() || !app.autoCompare.empty();
+            const bool busy = busyTask(app.motionTask) || busyTask(app.createTask) || busyTask(app.testTask) || !app.autoCreate.empty();
+            if (!app.testShot.empty()) {  // a picture a step asked for: this frame shows the state after that step
+                std::vector<uint8_t> px = app.renderer.readPixels(screen);
+                stbi_write_png(app.testShot.c_str(), fbw, fbh, 4, px.data(), fbw * 4);
+                std::printf("shot: %s\n", app.testShot.c_str());
+                app.testShot.clear();
+            }
             if (busy || frameNo < 20) idleSince = -1;
             else if (idleSince < 0) idleSince = glfwGetTime();
-            (void)quietFrames;
-            if (idleSince >= 0 && glfwGetTime() - idleSince >= waitAfter) {
-                std::vector<uint8_t> px = app.renderer.readPixels(screen);
-                // ImGui draws top-down into a bottom-up framebuffer: readPixels already flipped it for us
-                stbi_write_png(arg["--uishot"].c_str(), fbw, fbh, 4, px.data(), fbw * 4);
-                std::string e2;
-                if (arg.count("--savevideo")) {
-                    std::vector<Stage*> stages;
-                    if (app.comparing) { for (auto& st : app.compare) if (st->entry) stages.push_back(st.get()); }
-                    else if (app.main.entry) stages.push_back(&app.main);
-                    bool ok = app.saveVideo(stages, arg["--savevideo"], &e2);
-                    std::printf("video: %s %s\n", ok ? "saved" : "FAILED", e2.c_str());
+            const bool settled = idleSince >= 0 && glfwGetTime() - idleSince >= .4;
+            if (!app.testSteps.empty()) {
+                // a step waits until the app is idle, unless it starts with "!" (such as "!cancel")
+                std::string step = app.testSteps.front();
+                const bool always = step[0] == '!';
+                if (glfwGetTime() >= app.testWaitUntil && (always || settled)) {
+                    app.testSteps.pop_front();
+                    if (always) step.erase(0, 1);
+                    std::printf("step: %s%s\n", step.c_str(), app.runTestStep(step) ? "" : "   (UNKNOWN STEP)");
+                    std::fflush(stdout);
+                    idleSince = -1;
                 }
-                if (arg.count("--exportglb") && app.character && app.main.entry) {
-                    std::vector<const Clip*> clips = {&app.main.entry->clip};
-                    bool ok = exportGlb(*app.character, clips, arg["--exportglb"], &e2);
-                    std::printf("glb: %s %s\n", ok ? "saved" : "FAILED", e2.c_str());
+            } else if (idleSince >= 0 && glfwGetTime() - idleSince >= waitAfter && glfwGetTime() >= app.testWaitUntil) {
+                if (arg.count("--uishot")) {
+                    // ImGui draws top-down into a bottom-up framebuffer: readPixels already flipped it for us
+                    std::vector<uint8_t> px = app.renderer.readPixels(screen);
+                    stbi_write_png(arg["--uishot"].c_str(), fbw, fbh, 4, px.data(), fbw * 4);
                 }
                 std::fflush(stdout);
                 glfwSetWindowShouldClose(app.window, 1);
@@ -704,9 +740,9 @@ int runStudio(int argc, char** argv) {
         glfwSwapBuffers(app.window);
     }
     // stop background work before the window goes away
-    for (auto* t : {&app.motionTask, &app.createTask, &app.compareTask, &app.testTask})
+    for (auto* t : {&app.motionTask, &app.createTask, &app.testTask})
         if (*t) (*t)->cancel = true;
-    app.motionTask.reset(); app.createTask.reset(); app.compareTask.reset(); app.testTask.reset();
+    app.motionTask.reset(); app.createTask.reset(); app.testTask.reset();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

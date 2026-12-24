@@ -1,5 +1,7 @@
 # Findings: AI-generated motion for a 3D character
 
+> **Note, 24 Dec 2026:** this report describes the app as it was on 22 Dec, with four motion engines. The animation branch keeps only "AI drives Blender" and adds changing a motion in plain words. See [ANIMATION.md](ANIMATION.md).
+
 **Written:** 22 Dec 2026, for the technical investigation the PoC was asked to answer.
 **Question:** what level of quality is achievable when generative AI makes 3D motion for an avatar, and by which route?
 

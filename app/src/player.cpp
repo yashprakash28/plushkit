@@ -2,6 +2,7 @@
 // breathing, blinking, a little head drift, and ears and tail that trail behind the body.
 #include <cmath>
 #include "motion.h"
+#include "motion_session.h"
 
 namespace px {
 
@@ -19,9 +20,7 @@ void Player::stop() {
 Pose Player::sampleCurrent() {
     if (!current_) return rig_ ? rig_->restPose() : Pose{};
     float d = current_->duration();
-    float t = time_;
-    if (current_->loop && d > 0) t = std::fmod(time_, d);
-    return current_->sample(t);
+    return current_->sample(current_->loop ? loopTime(time_, d, current_->loopStart) : time_);
 }
 
 Pose Player::update(float dt) {
@@ -54,7 +53,7 @@ void Player::aliveLayer(Pose& pose, float dt) {
     float rate = 1, depth = 1;
     if (current_) {
         float d = current_->duration();
-        depth = current_->sampleBreath(current_->loop && d > 0 ? std::fmod(time_, d) : time_, &rate);
+        depth = current_->sampleBreath(current_->loop ? loopTime(time_, d, current_->loopStart) : time_, &rate);
     }
     // breathing: the chest swells and lifts a touch
     breathPhase_ += dt * rate * 2 * PI * .30f;
@@ -120,6 +119,41 @@ void Player::aliveLayer(Pose& pose, float dt) {
     // the second ear segment bends a bit further, which reads as soft
     pose[EAR_L2].r = slerp(Quat{}, conj(last_[EAR_L].r) * pose[EAR_L].r, .8f) * pose[EAR_L2].r;
     pose[EAR_R2].r = slerp(Quat{}, conj(last_[EAR_R].r) * pose[EAR_R].r, .8f) * pose[EAR_R2].r;
+}
+
+Clip bakeAlive(const Rig& rig, const Clip& clip, unsigned seed) {
+    Clip out = clip;
+    if (clip.frames.empty()) return out;
+    Clip once = clip;  // played straight through: the repeat is closed afterwards
+    once.loop = false;
+    Player player(seed);
+    player.setRig(&rig);
+    player.play(&once);
+    const float dt = 1.f / std::max(1.f, clip.fps);
+    player.seek(-dt);
+    for (auto& frame : out.frames) frame = player.update(dt);
+    if (clip.loop) closeLoop(out.frames, clip.fps, clip.loopStart);
+    return out;
+}
+
+std::vector<Clip> exportClips(const Rig& rig, const Clip& clip) {
+    std::vector<Clip> out;
+    Clip alive = bakeAlive(rig, clip);
+    const int count = (int)alive.frames.size();
+    const int first = (int)std::lround(clip.loopStart * clip.fps);
+    if (!clip.loop || first <= 0 || first >= count - 1) { out.push_back(std::move(alive)); return out; }
+    auto slice = [&](int from, int to, const char* suffix) {
+        Clip part = alive;
+        part.name += suffix;
+        part.frames.assign(alive.frames.begin() + from, alive.frames.begin() + to);
+        part.breath.clear(); part.breathRate.clear();
+        part.loopStart = 0;
+        return part;
+    };
+    out.push_back(slice(0, first + 1, "_intro"));
+    out.back().loop = false;
+    out.push_back(slice(first, count, "_loop"));
+    return out;
 }
 
 }  // namespace px

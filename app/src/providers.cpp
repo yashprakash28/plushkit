@@ -2,7 +2,10 @@
 #include <chrono>
 #include <cstdlib>
 #include <thread>
+#include <windows.h>
+#include <algorithm>
 #include "http.h"
+#include "process.h"
 
 namespace px {
 
@@ -20,20 +23,47 @@ Endpoint readEndpoint(const json& j) {
     e.url = trimSlash(j.value("url", std::string()));
     e.model = j.value("model", std::string());
     e.keyEnv = j.value("key_env", std::string());
+    // A command-line tool has a command where a service has an address. It is kept in `url`.
+    if (e.api == "cli" && e.url.empty() && j.contains("command") && j["command"].is_string()) e.url = j["command"].get<std::string>();
     for (auto it = j.begin(); it != j.end(); ++it)
-        if (it.key() != "api" && it.key() != "url" && it.key() != "model" && it.key() != "key_env") e.extra[it.key()] = it.value();
+        if (it.key() != "api" && it.key() != "url" && it.key() != "model" && it.key() != "key_env" && it.key() != "command") e.extra[it.key()] = it.value();
     return e;
 }
 
 json writeEndpoint(const Endpoint& e) {
     json j = e.extra.is_object() ? e.extra : json::object();
     j["api"] = e.api; j["url"] = e.url; j["model"] = e.model; j["key_env"] = e.keyEnv;
+    if (e.api == "cli") { j["command"] = e.url; j["url"] = ""; }
     return j;
 }
 
 std::string dataUrl(const Picture& p) { return "data:" + (p.mime.empty() ? std::string("image/png") : p.mime) + ";base64," + base64Encode(p.bytes); }
 
 bool cancelled(const std::atomic<bool>* c) { return c && c->load(); }
+
+// ---- office gateways ---------------------------------------------------------------------------
+// A gateway in front of a model often wants its key in a header of its own, or lives at a
+// path of its own. Two optional fields in a row of providers.json cover that:
+//   "headers": {"api-key": "{key}", "x-team": "tv-ux"}    sent with every request, {key} = the key
+//   "path": "/chat/completions?api-version=..."           replaces the standard path. "" = the url is complete
+// Returns true when one of the headers carried the key, so the standard one is left out.
+bool gatewayHeaders(const Endpoint& e, const std::string& key, Headers& headers) {
+    bool carried = false;
+    if (!e.extra.contains("headers") || !e.extra["headers"].is_object()) return false;
+    for (auto it = e.extra["headers"].begin(); it != e.extra["headers"].end(); ++it) {
+        if (!it.value().is_string()) continue;
+        std::string value = it.value().get<std::string>();
+        for (size_t at = value.find("{key}"); at != std::string::npos; at = value.find("{key}", at + key.size())) { value.replace(at, 5, key); carried = true; }
+        headers.push_back({it.key(), value});
+    }
+    return carried;
+}
+
+std::string gatewayUrl(const Endpoint& e, const std::string& standardPath) {
+    if (e.extra.contains("path") && e.extra["path"].is_string()) return e.url + e.extra["path"].get<std::string>();
+    if (e.url.size() >= standardPath.size() && e.url.compare(e.url.size() - standardPath.size(), standardPath.size(), standardPath) == 0) return e.url;  // already complete
+    return e.url + standardPath;
+}
 
 // ---- LLM: Anthropic Messages API -----------------------------------------------------------
 Reply chatAnthropic(const Config& cfg, const Endpoint& e, const std::string& system, const std::vector<ChatTurn>& turns, const std::atomic<bool>* cancel) {
@@ -51,8 +81,10 @@ Reply chatAnthropic(const Config& cfg, const Endpoint& e, const std::string& sys
     if (e.extra.contains("effort")) body["output_config"] = {{"effort", e.extra["effort"]}};
     Headers headers = {{"content-type", "application/json"}, {"anthropic-version", e.extra.value("version", std::string("2026-10-21"))}};
     std::string key = cfg.key(e);
-    // Anthropic's own API takes x-api-key. A gateway in front of it usually wants a bearer token.
-    if (e.extra.value("auth", std::string("x-api-key")) == "bearer") headers.push_back({"authorization", "Bearer " + key});
+    // Anthropic's own API takes x-api-key. A gateway in front of it usually wants a bearer token,
+    // or a header of its own ("headers" in the row).
+    if (gatewayHeaders(e, key, headers)) {}
+    else if (e.extra.value("auth", std::string("x-api-key")) == "bearer") headers.push_back({"authorization", "Bearer " + key});
     else headers.push_back({"x-api-key", key});
     // Ask the API to re-run a declined request on a fallback model. Only Anthropic's own
     // endpoint knows this option, and it can be switched off with "fallbacks": false.
@@ -61,7 +93,7 @@ Reply chatAnthropic(const Config& cfg, const Endpoint& e, const std::string& sys
         json send = body;
         Headers h = headers;
         if (fallbacks) { send["fallbacks"] = "default"; h.push_back({"anthropic-beta", "server-side-fallback-2026-07-01"}); }
-        HttpResponse r = httpRequest("POST", e.url + "/v1/messages", h, send.dump(), 300, cancel);
+        HttpResponse r = httpRequest("POST", gatewayUrl(e, "/v1/messages"), h, send.dump(), 300, cancel);
         if (r.status == 400 && fallbacks) { fallbacks = false; continue; }  // model or account without fallbacks: plain request
         if (!r.ok()) { out.error = r.summary(); return out; }
         json j = json::parse(r.body, nullptr, false);
@@ -94,8 +126,8 @@ Reply chatOpenAI(const Config& cfg, const Endpoint& e, const std::string& system
     if (e.extra.contains("max_tokens")) body["max_tokens"] = e.extra["max_tokens"];
     Headers headers = {{"content-type", "application/json"}};
     std::string key = cfg.key(e);
-    if (!key.empty()) headers.push_back({"authorization", "Bearer " + key});
-    HttpResponse r = httpRequest("POST", e.url + "/chat/completions", headers, body.dump(), 300, cancel);
+    if (!gatewayHeaders(e, key, headers) && !key.empty()) headers.push_back({"authorization", "Bearer " + key});
+    HttpResponse r = httpRequest("POST", gatewayUrl(e, "/chat/completions"), headers, body.dump(), 300, cancel);
     if (!r.ok()) { out.error = r.summary(); return out; }
     json j = json::parse(r.body, nullptr, false);
     if (!j.is_object() || !j.contains("choices") || !j["choices"].is_array() || j["choices"].empty()) { out.error = "unexpected answer: " + r.body.substr(0, 200); return out; }
@@ -106,6 +138,62 @@ Reply chatOpenAI(const Config& cfg, const Endpoint& e, const std::string& system
             if (part.is_object() && part.contains("text") && part["text"].is_string()) out.text += part["text"].get<std::string>();
     if (out.text.empty()) { out.error = "the model returned no text"; return out; }
     out.ok = true;
+    return out;
+}
+
+// ---- LLM: a command-line tool (Gemini CLI, Codex CLI, Claude Code, ...) ------------------------
+// For where there is no API key to give the app, but a command-line AI tool is installed and
+// signed in. The row's command is run once per request, through cmd.exe so that .cmd launchers
+// work. The whole request goes to its standard input; what it prints is the reply.
+//   "llm": {"api": "cli", "command": "gemini -p \"Answer the request on standard input.\"", "model": "", "key_env": ""}
+// {model} in the command is replaced by the row's model. "timeout" (seconds, default 300) is optional.
+// If the row names a key and one is saved, the tool gets it as an environment variable of that name.
+Reply chatCli(const Config& cfg, const Endpoint& e, const std::string& system, const std::vector<ChatTurn>& turns, const std::atomic<bool>* cancel) {
+    Reply out;
+    for (auto& t : turns)
+        if (!t.pictures.empty()) { out.error = "A command-line tool cannot be shown pictures. To use a reference video, connect a vision model in Settings."; return out; }
+    // one text: the instructions, then the conversation so far
+    std::string prompt = system;
+    if (!prompt.empty()) prompt += "\n\n";
+    if (turns.size() == 1) prompt += turns[0].text;
+    else {
+        prompt += "THE CONVERSATION SO FAR\n";
+        for (auto& t : turns) prompt += (t.role == "assistant" ? "\nYOU REPLIED:\n" : "\nREQUEST:\n") + t.text + "\n";
+        prompt += "\nNow answer the last request.";
+    }
+    prompt += "\n";
+    const std::string work = cfg.root + "/library/.cli";  // a folder of its own: such tools like to look around
+    CreateDirectoryW(widen(cfg.root + "/library").c_str(), nullptr);
+    CreateDirectoryW(widen(work).c_str(), nullptr);
+    if (!writeFile(work + "/request.txt", prompt)) { out.error = "cannot write library/.cli/request.txt"; return out; }
+    std::string command = e.url;
+    for (size_t at = command.find("{model}"); at != std::string::npos; at = command.find("{model}", at + e.model.size())) command.replace(at, 7, e.model);
+    std::string key = cfg.key(e);
+    if (!e.keyEnv.empty() && !key.empty()) SetEnvironmentVariableW(widen(e.keyEnv).c_str(), widen(key).c_str());
+    int timeout = 300;
+    if (e.extra.contains("timeout") && e.extra["timeout"].is_number()) timeout = std::max(5, e.extra["timeout"].get<int>());
+    // /s: cmd takes everything between the outer quotes as it is, inner quotes included
+    ProcessResult run = runProcess("cmd.exe /d /s /c \"" + command + "\"", work, work + "/request.txt", work + "/reply.txt", work + "/errors.txt", timeout, cancel);
+    if (run.cancelled || cancelled(cancel)) { out.error = "cancelled"; return out; }
+    if (!run.started) { out.error = "The command could not be started. Check it in Settings: " + command; return out; }
+    if (run.timedOut) { out.error = "The command did not finish within " + std::to_string(timeout) + " seconds: " + command; return out; }
+    std::string text = readFile(work + "/reply.txt");
+    if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
+        std::string why = readFile(work + "/errors.txt").substr(0, 300);
+        for (char& c : why)
+            if (c == '\n' || c == '\r') c = ' ';
+        out.error = "The command printed no answer (exit code " + std::to_string(run.code) + "). " +
+                    (why.empty() ? "Run it once in a terminal to see whether it is installed and signed in: " + command : "It said: " + why);
+        return out;
+    }
+    // Asked for JSON output, such tools wrap the answer: {"response": "..."}. Take it out.
+    json wrapped = json::parse(text, nullptr, false);
+    if (wrapped.is_object())
+        for (const char* k : {"response", "result", "output", "text"})
+            if (wrapped.contains(k) && wrapped[k].is_string()) { text = wrapped[k].get<std::string>(); break; }
+    out.ok = true;
+    out.text = std::move(text);
     return out;
 }
 
@@ -188,14 +276,13 @@ void Config::load(const std::string& rootDir) {
     vision = readEndpoint(j.value("vision", json::object()));
     image = readEndpoint(j.value("image", json::object()));
     mesh = readEndpoint(j.value("mesh", json::object()));
-    motion = readEndpoint(j.value("motion", json::object()));
     blenderPath = j.value("blender", json::object()).value("path", std::string());
 }
 
 bool Config::save(std::string* err) const {
     json j = {{"_about", "One row per AI role. See docs/PROVIDERS.md. Keys never go in this file: they live in config/keys.json or in environment variables."},
               {"llm", writeEndpoint(llm)}, {"vision", writeEndpoint(vision)}, {"image", writeEndpoint(image)},
-              {"mesh", writeEndpoint(mesh)}, {"motion", writeEndpoint(motion)}, {"blender", {{"path", blenderPath}}}};
+              {"mesh", writeEndpoint(mesh)}, {"blender", {{"path", blenderPath}}}};
     if (!writeFile(root + "/config/providers.json", j.dump(1))) { if (err) *err = "cannot write config/providers.json"; return false; }
     return true;
 }
@@ -204,7 +291,6 @@ Endpoint& Config::role(const std::string& name) {
     if (name == "vision") return vision;
     if (name == "image") return image;
     if (name == "mesh") return mesh;
-    if (name == "motion") return motion;
     return llm;
 }
 
@@ -230,8 +316,9 @@ Reply llmChat(const Config& cfg, const Endpoint& e, const std::string& system, c
     if (!e.configured()) { Reply r; r.error = "no language model is configured (Settings)"; return r; }
     if (e.api == "anthropic") return chatAnthropic(cfg, e, system, turns, cancel);
     if (e.api == "openai") return chatOpenAI(cfg, e, system, turns, cancel);
+    if (e.api == "cli") return chatCli(cfg, e, system, turns, cancel);
     Reply r;
-    r.error = "unknown LLM api '" + e.api + "', use 'anthropic' or 'openai'";
+    r.error = "unknown LLM api '" + e.api + "', use 'anthropic', 'openai' or 'cli'";
     return r;
 }
 
@@ -306,30 +393,6 @@ Reply generateMesh(const Config& cfg, const std::string& prompt, const Picture* 
     return r;
 }
 
-Reply generateMotionBvh(const Config& cfg, const std::string& prompt, float seconds, const std::atomic<bool>* cancel) {
-    Reply out;
-    const Endpoint& e = cfg.motion;
-    if (!e.configured()) { out.error = "no motion model is configured"; return out; }
-    if (e.api != "bvh-http") { out.error = "unknown motion api '" + e.api + "'. Built in: 'bvh-http'"; return out; }
-    json body = {{"prompt", prompt}, {"seconds", seconds}};
-    if (!e.model.empty()) body["model"] = e.model;
-    Headers h = {{"content-type", "application/json"}};
-    std::string key = cfg.key(e);
-    if (!key.empty()) h.push_back({"authorization", "Bearer " + key});
-    HttpResponse r = httpRequest("POST", e.url, h, body.dump(), 600, cancel);
-    if (!r.ok()) { out.error = r.summary(); return out; }
-    // The service may answer with the BVH text itself, or JSON holding it or a link to it.
-    if (r.body.find("HIERARCHY") != std::string::npos && r.body.find("MOTION") != std::string::npos && r.body.find('{') > r.body.find("HIERARCHY")) { out.ok = true; out.text = r.body; return out; }
-    json j = json::parse(r.body, nullptr, false);
-    if (j.is_object()) {
-        if (j.contains("bvh") && j["bvh"].is_string()) { out.ok = true; out.text = j["bvh"].get<std::string>(); return out; }
-        if (j.contains("url") && j["url"].is_string()) return download(j["url"].get<std::string>(), cancel);
-    }
-    if (r.body.find("HIERARCHY") != std::string::npos) { out.ok = true; out.text = r.body; return out; }
-    out.error = "the motion service did not return BVH data";
-    return out;
-}
-
 std::string testRole(const Config& cfg, const std::string& role) {
     if (role == "llm" || role == "vision") {
         const Endpoint& e = role == "llm" ? cfg.llm : cfg.visionOrLlm();
@@ -351,11 +414,6 @@ std::string testRole(const Config& cfg, const std::string& role) {
         if (!e.configured()) return "not set";
         if (cfg.key(e).empty() && !e.keyEnv.empty()) return "no key in " + e.keyEnv;
         return "set (" + e.model + "), not tested: a test would generate a picture";
-    }
-    if (role == "motion") {
-        const Endpoint& e = cfg.motion;
-        if (!e.configured()) return "not set";
-        return "set, not tested: a test would generate a motion";
     }
     return "?";
 }

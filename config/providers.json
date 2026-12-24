@@ -24,12 +24,6 @@
   "model": "",
   "key_env": "TRIPO_API_KEY"
  },
- "motion": {
-  "api": "",
-  "url": "",
-  "model": "",
-  "key_env": ""
- },
  "blender": {
   "path": ""
  }

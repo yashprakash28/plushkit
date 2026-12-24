@@ -12,3 +12,5 @@ out/
 library/.blender/
 library/.incoming.glb
 build-final/
+library/.cli/
+build-tests/

@@ -1,4 +1,4 @@
-// Character library, built-in motion bank and the pipeline that creates a character.
+// Character library, the built-in idles and the pipeline that creates a character.
 #include <windows.h>
 #include <algorithm>
 #include <chrono>
@@ -136,8 +136,7 @@ bool MotionBank::load(const std::string& file, std::string* err) {
     for (auto& m : j["motions"]) {
         BankMotion b;
         b.name = m.value("name", std::string());
-        b.kind = m.value("kind", std::string("action"));
-        if (m.contains("tags")) for (auto& t : m["tags"]) b.tags.push_back(t.get<std::string>());
+        b.kind = m.value("kind", std::string("idle"));
         ScriptCheck c = validateScript(m.value("script", json::object()));
         if (!c.problems.empty()) { if (err) *err += b.name + ": " + c.problems[0] + ". "; continue; }
         b.script = c.clean;
@@ -150,27 +149,6 @@ const BankMotion* MotionBank::find(const std::string& name) const {
     for (auto& m : motions)
         if (m.name == name) return &m;
     return nullptr;
-}
-
-const BankMotion* MotionBank::match(const std::string& prompt, float* confidence) const {
-    std::vector<std::string> words;
-    std::string w;
-    for (unsigned char c : prompt + " ") {
-        if (std::isalnum(c) || c == '\'') w.push_back((char)std::tolower(c));
-        else if (!w.empty()) { words.push_back(w); w.clear(); }
-    }
-    const BankMotion* best = nullptr;
-    float bestScore = 0;
-    for (auto& m : motions) {
-        if (m.kind != "action") continue;
-        float score = 0;
-        for (size_t i = 0; i < words.size(); ++i)
-            for (auto& t : m.tags)
-                if (words[i] == t) score += 1.f + .5f / (1.f + (float)i);  // earlier words count a little more
-        if (score > bestScore) { bestScore = score; best = &m; }
-    }
-    if (confidence) *confidence = bestScore > 0 ? std::min(1.f, bestScore / 2.f) : 0;
-    return best;
 }
 
 // ---- creating a character ---------------------------------------------------------------

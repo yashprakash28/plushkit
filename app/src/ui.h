@@ -1,4 +1,4 @@
-// Small pieces shared by the simple view (ui_simple.cpp) and the advanced panels (ui_panels.cpp).
+// Small pieces the panels share.
 #pragma once
 #include <memory>
 #include <string>
@@ -13,11 +13,6 @@ void note(const std::string& text);
 void errorText(const std::string& text);
 bool running(const std::unique_ptr<Task>& t);
 void taskProgress(const std::unique_ptr<Task>& t, bool showLog);
-std::string engineLabel(const std::string& key);
-// Runs one motion engine. Reads the reference video first when there is one.
-MotionResult runEngine(App& app, const Config& cfg, const Rig& rig, const std::string& engine, MotionRequest req, const std::string& videoPath,
-                       const SheetRenderer& sheet, const Step& step, const std::atomic<bool>* cancel);
-std::shared_ptr<ClipEntry> toEntry(MotionResult& r, const std::string& prompt);
 unsigned textureFromBytes(Renderer& r, const std::string& bytes);  // app.cpp
 
 struct Preset {
@@ -26,7 +21,6 @@ struct Preset {
 // The Settings rows. `compact` folds the technical fields away.
 void drawSettingsRows(App& app, bool compact);
 
-void drawSimplePanel(App& app);  // the default right-hand panel
-void drawDialogs(App& app);      // New character, Settings, delete confirmation
+void drawDialogs(App& app);      // New character, Settings, delete confirmation (ui_simple.cpp)
 
 }  // namespace px

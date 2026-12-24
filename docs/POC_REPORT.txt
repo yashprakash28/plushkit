@@ -1,3 +1,6 @@
+NOTE, 24 Dec 2026: this report describes the app as it was on 22 Dec, with four motion
+engines. The animation branch keeps only "AI drives Blender". See docs/ANIMATION.md.
+
 ===============================================
 AI-GENERATED MOTION FOR A 3D AVATAR: POC REPORT
 ===============================================

@@ -1,8 +1,13 @@
 #include "http.h"
 #include <windows.h>
 #include <winhttp.h>
+#include <chrono>
+#include <condition_variable>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <sstream>
+#include <thread>
 
 namespace px {
 
@@ -80,52 +85,108 @@ std::string lastError(const char* what) {
     return std::string(what) + " failed, Windows error " + std::to_string(code) + hint;
 }
 
-}  // namespace
-
-HttpResponse httpRequest(const std::string& method, const std::string& url, const Headers& headers, const std::string& body,
-                         int timeoutSeconds, const std::atomic<bool>* cancel) {
+// One request in flight. The caller may give up on it at any moment: it then closes the request
+// handle, which is how WinHTTP lets another thread end a blocked call, and returns at once.
+// The worker notices, cleans up and exits by itself.
+struct Call {
+    std::mutex mutex;
+    std::condition_variable finished;
+    bool done = false, abandoned = false;
+    HINTERNET request = nullptr;
     HttpResponse out;
+};
+
+void closeRequest(Call& call) {  // call->mutex must be held
+    if (call.request) WinHttpCloseHandle(call.request);
+    call.request = nullptr;
+}
+
+void perform(Call& call, const std::string& method, const std::string& url, const Headers& headers, const std::string& body, int timeoutSeconds) {
+    HttpResponse out;
+    auto finish = [&](const std::string& error) {
+        std::lock_guard<std::mutex> lock(call.mutex);
+        closeRequest(call);
+        if (!error.empty()) out.error = error;
+        call.out = std::move(out);
+    };
+    auto abandoned = [&] { std::lock_guard<std::mutex> lock(call.mutex); return call.abandoned; };
     std::wstring wurl = widen(url);
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof parts;
     wchar_t host[512], path[4096];
     parts.lpszHostName = host; parts.dwHostNameLength = 512;
     parts.lpszUrlPath = path; parts.dwUrlPathLength = 4096;
-    if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &parts)) { out.error = "not a valid URL: " + url; return out; }
+    if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &parts)) return finish("not a valid URL: " + url);
     std::wstring fullPath = path;  // WinHTTP puts the query string into the path when no extra buffer is given
 
     Handle session{WinHttpOpen(L"PlushStudio/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
-    if (!session) { out.error = lastError("WinHttpOpen"); return out; }
+    if (!session) return finish(lastError("WinHttpOpen"));
     int ms = timeoutSeconds * 1000;
     WinHttpSetTimeouts(session, 15000, 15000, ms, ms);
     Handle connect{WinHttpConnect(session, host, parts.nPort, 0)};
-    if (!connect) { out.error = lastError("connect"); return out; }
+    if (!connect) return finish(lastError("connect"));
     DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
-    Handle request{WinHttpOpenRequest(connect, widen(method).c_str(), fullPath.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags)};
-    if (!request) { out.error = lastError("open request"); return out; }
+    HINTERNET request = WinHttpOpenRequest(connect, widen(method).c_str(), fullPath.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!request) return finish(lastError("open request"));
+    {
+        std::lock_guard<std::mutex> lock(call.mutex);
+        if (call.abandoned) { WinHttpCloseHandle(request); return; }
+        call.request = request;
+    }
     DWORD decompress = WINHTTP_DECOMPRESSION_FLAG_ALL;
     WinHttpSetOption(request, WINHTTP_OPTION_DECOMPRESSION, &decompress, sizeof decompress);
     std::wstring headerText;
     for (auto& h : headers) headerText += widen(h.first + ": " + h.second + "\r\n");
     if (!headerText.empty()) WinHttpAddRequestHeaders(request, headerText.c_str(), (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+    if (abandoned()) return finish("cancelled");
     if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
-                            (DWORD)body.size(), (DWORD)body.size(), 0)) { out.error = lastError("send"); return out; }
-    if (!WinHttpReceiveResponse(request, nullptr)) { out.error = lastError("receive"); return out; }
+                            (DWORD)body.size(), (DWORD)body.size(), 0)) return finish(lastError("send"));
+    if (abandoned()) return finish("cancelled");
+    if (!WinHttpReceiveResponse(request, nullptr)) return finish(lastError("receive"));
+    if (abandoned()) return finish("cancelled");
     DWORD status = 0, size = sizeof status;
     WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
     for (;;) {
-        if (cancel && cancel->load()) { out.error = "cancelled"; return out; }
+        if (abandoned()) return finish("cancelled");
         DWORD available = 0;
-        if (!WinHttpQueryDataAvailable(request, &available)) { out.error = lastError("read"); return out; }
+        if (!WinHttpQueryDataAvailable(request, &available)) return finish(lastError("read"));
         if (!available) break;
         size_t old = out.body.size();
         out.body.resize(old + available);
         DWORD got = 0;
-        if (!WinHttpReadData(request, out.body.data() + old, available, &got)) { out.error = lastError("read"); return out; }
+        if (abandoned()) return finish("cancelled");
+        if (!WinHttpReadData(request, &out.body[old], available, &got)) return finish(lastError("read"));
         out.body.resize(old + got);
     }
     out.status = (int)status;
-    return out;
+    finish({});
+}
+
+}  // namespace
+
+HttpResponse httpRequest(const std::string& method, const std::string& url, const Headers& headers, const std::string& body,
+                         int timeoutSeconds, const std::atomic<bool>* cancel) {
+    auto call = std::make_shared<Call>();
+    if (!cancel) {  // nobody can cancel: no need for a second thread
+        perform(*call, method, url, headers, body, timeoutSeconds);
+        return std::move(call->out);
+    }
+    std::thread([call, method, url, headers, body, timeoutSeconds] {
+        perform(*call, method, url, headers, body, timeoutSeconds);
+        { std::lock_guard<std::mutex> lock(call->mutex); call->done = true; }
+        call->finished.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> lock(call->mutex);
+    while (!call->done) {
+        call->finished.wait_for(lock, std::chrono::milliseconds(50));
+        if (call->done || !cancel->load()) continue;
+        call->abandoned = true;
+        closeRequest(*call);  // ends a blocked WinHTTP call in the worker
+        HttpResponse out;
+        out.error = "cancelled";
+        return out;
+    }
+    return std::move(call->out);
 }
 
 static const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

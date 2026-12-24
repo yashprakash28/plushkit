@@ -1,5 +1,5 @@
-// The studio's working parts, without any user interface: the character library, the bank of
-// built-in motions, the pipeline that creates a character, and the motion engines.
+// The studio's working parts, without any user interface: the character library, the built-in
+// idles, the pipeline that creates a character, and the motion engine.
 // Everything here may run on a worker thread. Nothing here touches OpenGL.
 #pragma once
 #include <atomic>
@@ -42,9 +42,9 @@ private:
 };
 
 // ---- built-in motions -------------------------------------------------------------------
+// The looping idles a character falls back to (assets/motions/builtin.json).
 struct BankMotion {
-    std::string name, kind;  // kind: idle | action
-    std::vector<std::string> tags;
+    std::string name, kind;  // kind: idle
     json script;             // already validated
 };
 
@@ -53,8 +53,6 @@ public:
     bool load(const std::string& file, std::string* err);
     std::vector<BankMotion> motions;
     const BankMotion* find(const std::string& name) const;
-    // Best keyword match for a prompt. `confidence` is 0 when nothing matched.
-    const BankMotion* match(const std::string& prompt, float* confidence) const;
 };
 
 // ---- creating a character -----------------------------------------------------------------
@@ -82,39 +80,41 @@ CreateResult createCharacter(const Config& cfg, const CreateRequest& req, const 
 CreateResult rigMesh(const std::string& glbBytesOrPath, bool isPath, const std::string& name, const std::string& prompt,
                      const std::string& source, const FitOptions& fit, const Step& step);
 
-// ---- motion engines -----------------------------------------------------------------------
-// All engines return a clip for the standard skeleton, so any of them works on any character.
+// ---- the motion engine (engines.cpp) -------------------------------------------------------
+// A language model drives Blender. Every result is a clip for the standard skeleton, so it plays
+// on any character, plus the plan it was made from, so it can be changed afterwards.
 struct MotionRequest {
     std::string prompt;
     std::vector<Picture> videoFrames;  // optional: frames of a reference video, in order
     float videoSeconds = 0;
-    bool review = false;               // director only: let the vision model look at the result and fix it
 };
 
 struct MotionResult {
     bool ok = false;
     std::string error, engine;
-    Clip clip;
+    Clip clip;                     // frames as Blender baked them, with the face added
+    json plan;                     // the plan behind the clip (motion_session.h)
+    std::string summary;           // one sentence from the language model
+    std::string note;              // something the model could not do, to tell the user
+    bool unchanged = false;        // a change that changed nothing: there is no new clip
+    std::vector<std::pair<std::string, std::string>> changes;  // what a change did, row by row
+    std::string kept;              // the parts a change left alone
     std::vector<std::string> log;  // what happened, step by step, for the UI
     double seconds = 0;            // how long it took
 };
 
-// Draws frames of a clip so a vision model can look at them. Supplied by the UI (needs OpenGL).
-using SheetRenderer = std::function<Picture(const Rig&, const Clip&, int frames)>;
+// A description becomes a motion.
+MotionResult motionCreate(const Config& cfg, const Rig& rig, const MotionRequest& req, const Step& step, const std::atomic<bool>* cancel);
+// A request in plain words changes a motion. `before` holds the frames of the motion as it is,
+// so the result can be checked for anything that moved without being asked to.
+MotionResult motionChange(const Config& cfg, const Rig& rig, const json& plan, const std::string& request,
+                          const std::vector<Pose>* before, const Step& step, const std::atomic<bool>* cancel);
+// Runs a plan through Blender again, without a language model.
+MotionResult motionRebake(const Config& cfg, const Rig& rig, const json& plan, const Step& step, const std::atomic<bool>* cancel);
 
-MotionResult motionOffline(const MotionBank& bank, const Rig& rig, const std::string& prompt);
-MotionResult motionDirector(const Config& cfg, const MotionBank& bank, const Rig& rig, const MotionRequest& req,
-                            const SheetRenderer& sheet, const Step& step, const std::atomic<bool>* cancel);
-MotionResult motionBlender(const Config& cfg, const MotionBank& bank, const Rig& rig, const MotionRequest& req,
-                           const SheetRenderer& sheet, const Step& step, const std::atomic<bool>* cancel);
-MotionResult motionModel(const Config& cfg, const Rig& rig, const MotionRequest& req, const Step& step, const std::atomic<bool>* cancel);
-
-std::string directorSystemPrompt(const MotionBank& bank);
-std::string blenderSystemPrompt(const Rig& rig);
+// The instructions the language model gets: for a new motion, or for changing one.
+std::string blenderSystemPrompt(const Rig& rig, bool change);
 std::string findBlender(const Config& cfg);  // empty when there is none
-
-// BVH text -> clip on the standard skeleton (retarget.cpp)
-bool retargetBvh(const std::string& bvh, const Rig& rig, Clip& out, std::string* err);
 
 // Extracts up to `count` evenly spaced frames from a video file as JPEG pictures (video.cpp).
 bool extractVideoFrames(const std::string& path, int count, std::vector<Picture>& frames, float* seconds, std::string* err);

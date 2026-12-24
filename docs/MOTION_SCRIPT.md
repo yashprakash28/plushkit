@@ -1,6 +1,12 @@
 # Motion scripts and the control rig
 
-Every character in the library is bound to the same 30-bone skeleton. A **motion script** is a list of key poses on that skeleton's **controls**. The "direct generation" engine asks a language model to write one. The built-in motions in `assets/motions/builtin.json` are the same format, written by hand.
+Every character in the library is bound to the same 30-bone skeleton. A **motion script** is a list of key poses on that skeleton's **controls**.
+
+Since the animation rework, motions are made by Blender from a plan of commands ([ANIMATION.md](ANIMATION.md)). Motion scripts are still what drives:
+
+- the six idles in `assets/motions/builtin.json`
+- the face, tail wag and breathing of every motion (the `face` commands of a plan use the face controls below)
+- motions saved by the earlier "direct generation" engine, which still open
 
 ## Format
 
@@ -79,18 +85,18 @@ Angles are degrees. "Its left" is the character's own left.
 | `breath` | 0 to 2.5 | 1 | Breathing depth |
 | `breath_rate` | 0.3 to 3 | 1 | Breathing speed |
 
-The list lives in one place in the code: `controlDefs()` in `app/src/rig.cpp`. The prompt sent to the language model is built from that same list, so adding a control there teaches the model about it too.
+The list lives in one place in the code: `controlDefs()` in `app/src/rig.cpp`. 
 
 ## Safety
 
-A script is numbers on named controls. Nothing in it is executed. Unknown controls are rejected and the model is asked to correct them (up to 3 tries). Out-of-range numbers are clamped.
+A script is numbers on named controls. Nothing in it is executed. Unknown controls are rejected, and out-of-range numbers are clamped.
 
-## Adding a built-in motion
+## Adding an idle
 
-Add an entry to `assets/motions/builtin.json`:
+Add an entry to `assets/motions/builtin.json`, named `idle_<mood>` for one of the six moods:
 
 ```json
-{"name": "my_motion", "kind": "action", "tags": ["words", "that", "trigger", "it"], "script": { ... }}
+{"name": "idle_happy", "kind": "idle", "script": {"loop": true, "keys": [ ... ]}}
 ```
 
-`tags` are the words the offline matcher looks for when no language model is connected. No rebuild is needed.
+No rebuild is needed.
